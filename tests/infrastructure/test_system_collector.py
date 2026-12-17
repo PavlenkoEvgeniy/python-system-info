@@ -9,6 +9,8 @@ from system_info.infrastructure.command_runner import CommandError
 from system_info.infrastructure.system_collector import SystemInfoCollector
 
 HOST = HostInfo("host", "Linux", "6.8.0", datetime(2026, 12, 16, 9, 5, 7, tzinfo=timezone.utc))
+# AF_PACKET exists only on Linux; tests must run on Windows and macOS too.
+PACKET_FAMILY = getattr(socket, "AF_PACKET", 17)
 
 
 class FakeRunner:
@@ -73,7 +75,7 @@ def make_psutil(**overrides):
             "eth0": [
                 SimpleNamespace(family=socket.AF_INET, address="192.168.1.10"),
                 SimpleNamespace(family=socket.AF_INET6, address="fe80::1"),
-                SimpleNamespace(family=socket.AF_PACKET, address="00:11:22:33:44:55"),
+                SimpleNamespace(family=PACKET_FAMILY, address="00:11:22:33:44:55"),
             ]
         },
         "net_if_stats": lambda: {
@@ -622,9 +624,9 @@ def test_partitions_skip_pseudo_and_unavailable(tmp_path):
 def test_network_edge_cases():
     addrs = {
         "eth0": [
-            SimpleNamespace(family=socket.AF_PACKET, address="(incomplete)"),
-            SimpleNamespace(family=socket.AF_PACKET, address="aa:bb:cc:dd:ee:ff"),
-            SimpleNamespace(family=socket.AF_PACKET, address="11:22:33:44:55:66"),
+            SimpleNamespace(family=PACKET_FAMILY, address="(incomplete)"),
+            SimpleNamespace(family=PACKET_FAMILY, address="aa:bb:cc:dd:ee:ff"),
+            SimpleNamespace(family=PACKET_FAMILY, address="11:22:33:44:55:66"),
             SimpleNamespace(family=socket.AF_INET, address="10.0.0.2"),
         ],
         "stats-only": [],
