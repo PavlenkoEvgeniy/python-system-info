@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=System Info
+Comment=Inspect the operating system, hardware, devices, printers, and drivers
+Exec=system-info
+Icon=system-info
+Terminal=false
+Type=Application
+Categories=System;Utility;
