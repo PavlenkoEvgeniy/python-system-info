@@ -11,9 +11,9 @@ dialog.
 
 The window SHALL have a menu bar with File (Save as TXT…, Language, Exit), View
 (Refresh), and Help (Check for Updates…, Check for Updates Automatically, About), a
-toolbar with Refresh and Save as TXT, a tabbed content area, and a status bar. Windows
-and macOS SHALL use the native Tk menu bar; Linux SHALL use embedded menu buttons so the
-menu stays visible under desktop environments that hide the native bar.
+toolbar with Refresh and Save as TXT, a tabbed content area, and a status bar. The
+window SHALL use the native Tk menu bar (`root.config(menu=…)`) on every platform so it
+looks like a menu bar rather than a row of buttons.
 
 #### Scenario: Save is unavailable before a snapshot
 - **WHEN** the window opens and no snapshot has been collected yet
