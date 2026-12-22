@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "system-info"
-version = "0.1.1"
+version = "0.1.2"
 description = "Show the operating system, hardware, devices, printers, and drivers"
 readme = "README.md"
 requires-python = ">=3.9"

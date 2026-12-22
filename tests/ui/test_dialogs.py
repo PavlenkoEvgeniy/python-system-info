@@ -1,3 +1,4 @@
+import gc
 import tkinter as tk
 
 from system_info import __author__, __email__, __version__
@@ -80,6 +81,35 @@ def test_update_dialog_falls_back_to_release_url_and_logs_failure(tk_root, monke
     assert opened == ["https://github.com/release"]
     tk_root.update_idletasks()
     assert not dialog.window.winfo_exists()
+
+
+def test_dialogs_center_themselves_over_their_parent(tk_root, monkeypatch):
+    calls = []
+    original = dialogs.center_over_parent
+
+    def spy(*, window, parent):
+        calls.append((window, parent))
+        original(window=window, parent=parent)
+
+    monkeypatch.setattr(dialogs, "center_over_parent", spy)
+    info = UpdateInfo(
+        version="0.2.0",
+        download_url="https://example.test/setup.exe",
+        release_url="https://github.com/release",
+    )
+    for factory in (
+        lambda: AboutDialog(tk_root),
+        lambda: UpdateDialog(tk_root, info),
+        lambda: MessageDialog.show_info("Title", "Message body", tk_root),
+    ):
+        calls.clear()
+        dialog = factory()
+        tk_root.update_idletasks()
+        assert calls == [(dialog.window, tk_root)]
+        dialog.window.destroy()
+        del dialog
+        tk_root.update_idletasks()
+    gc.collect()
 
 
 def test_message_dialog_levels(tk_root):
