@@ -557,3 +557,10 @@ def test_native_menubar_is_attached_on_every_platform(tk_root):
         tr("menu.help.about"),
     ]
     window.close()
+
+
+def test_summary_and_network_columns_fit_labels(tk_root):
+    window = make_window(tk_root)
+    assert window.tables["summary"].columns[0].width >= 300
+    assert window.tables["network"].columns[0].width >= 180
+    window.close()
