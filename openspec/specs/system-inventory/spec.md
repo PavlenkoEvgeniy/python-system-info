@@ -53,6 +53,13 @@ printers, loaded drivers, and firmware identity.
 - **THEN** graphics fall back to present display devices and firmware fields fall back to
   the Windows BIOS registry values
 
+#### Scenario: Windows native fallback without PowerShell
+- **WHEN** Windows PowerShell is blocked, missing, or returns no data for CPU identity,
+  graphics, printers, or firmware
+- **THEN** the snapshot still fills those sections from unprivileged native registry and
+  Win32 reads (BIOS key, processor key, display class key, spooler keys,
+  `GetSystemMetrics`) and does not fail collection
+
 ### Requirement: Collection degrades gracefully
 
 A failure in one section SHALL NOT abort the snapshot. The application SHALL record a
@@ -73,6 +80,12 @@ no print system is installed, physical disks on macOS) SHALL NOT produce error n
 - **WHEN** a firmware file is missing or unreadable
 - **THEN** the Firmware section shows dashes for the missing fields and collection
   succeeds
+
+#### Scenario: Windows primary and native probes both fail
+- **WHEN** PowerShell fails and the native registry fallback also finds no data for a
+  Windows section
+- **THEN** the section stays empty and a collection note names the section and the
+  PowerShell failure reason
 
 ### Requirement: Refresh runs off the UI thread
 

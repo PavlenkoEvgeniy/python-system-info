@@ -32,6 +32,7 @@ from ..domain.models import (
     SystemSnapshot,
 )
 from .command_runner import CommandError, CommandRunner, SubprocessRunner
+from .windows_native import WindowsNativeProbe
 from .parsers import (
     normalize_mac,
     parse_lpstat,
@@ -192,6 +193,7 @@ def _cpu_identity(
     runner: CommandRunner,
     proc_root: Path,
     platform_module: Any,
+    native: Optional[WindowsNativeProbe] = None,
 ) -> Tuple[str, str]:
     if platform_name.startswith("win"):
         try:
@@ -202,6 +204,8 @@ def _cpu_identity(
             model, vendor = parse_windows_cpu(output)
         except CommandError:
             model, vendor = "", ""
+        if not model and native is not None:
+            model, vendor = native.read_cpu_identity()
         if model:
             return model, vendor
         return platform_module.processor(), ""
@@ -254,6 +258,7 @@ class SystemInfoCollector:
         psutil_module: Optional[Any] = None,
         platform_module: Optional[Any] = None,
         host_provider: Optional[Callable[[], HostInfo]] = None,
+        native_probe: Optional[WindowsNativeProbe] = None,
     ) -> None:
         self._runner = runner if runner is not None else SubprocessRunner()
         self._platform = platform.system() if platform_name is None else platform_name
@@ -264,6 +269,12 @@ class SystemInfoCollector:
         self._psutil = psutil if psutil_module is None else psutil_module
         self._platform_module = platform if platform_module is None else platform_module
         self._host_provider = _host_info if host_provider is None else host_provider
+        self._native_probe = native_probe
+
+    def _windows_native(self) -> WindowsNativeProbe:
+        if self._native_probe is None:
+            self._native_probe = WindowsNativeProbe.load()
+        return self._native_probe
 
     # --- Sections ---
 
@@ -295,6 +306,11 @@ class SystemInfoCollector:
             self._runner,
             self._proc_root,
             self._platform_module,
+            (
+                self._windows_native()
+                if self._platform.startswith("win")
+                else None
+            ),
         )
         logical = psutil_module.cpu_count(logical=True) or 0
         physical = psutil_module.cpu_count(logical=False) or 0
@@ -374,11 +390,20 @@ class SystemInfoCollector:
         self,
     ) -> Tuple[Tuple[GraphicsAdapter, ...], Tuple[Display, ...]]:
         if self._platform.startswith("win"):
-            output = self._runner.run(
-                [*POWERSHELL_ARGS, WINDOWS_GRAPHICS_SCRIPT],
-                timeout=COMMAND_TIMEOUT_SECONDS,
-            )
-            return parse_windows_graphics(output)
+            try:
+                output = self._runner.run(
+                    [*POWERSHELL_ARGS, WINDOWS_GRAPHICS_SCRIPT],
+                    timeout=COMMAND_TIMEOUT_SECONDS,
+                )
+                adapters, displays = parse_windows_graphics(output)
+            except CommandError:
+                adapters, displays = self._windows_native().read_graphics()
+                if not adapters and not displays:
+                    raise
+                return adapters, displays
+            if not adapters:
+                return self._windows_native().read_graphics()
+            return adapters, displays
         if self._platform == "darwin":
             output = self._runner.run(
                 ["system_profiler", "SPDisplaysDataType", "-json"]
@@ -459,11 +484,20 @@ class SystemInfoCollector:
 
     def _collect_printers(self) -> Tuple[Printer, ...]:
         if self._platform.startswith("win"):
-            output = self._runner.run(
-                [*POWERSHELL_ARGS, WINDOWS_PRINTERS_SCRIPT],
-                timeout=COMMAND_TIMEOUT_SECONDS,
-            )
-            return parse_windows_printers(output)
+            try:
+                output = self._runner.run(
+                    [*POWERSHELL_ARGS, WINDOWS_PRINTERS_SCRIPT],
+                    timeout=COMMAND_TIMEOUT_SECONDS,
+                )
+                printers = parse_windows_printers(output)
+            except CommandError:
+                printers = self._windows_native().read_printers()
+                if not printers:
+                    raise
+                return printers
+            if not printers:
+                return self._windows_native().read_printers()
+            return printers
         try:
             printers_text = self._runner.run(["lpstat", "-lp"])
         except CommandError:
@@ -496,11 +530,20 @@ class SystemInfoCollector:
 
     def _collect_firmware(self) -> FirmwareInfo:
         if self._platform.startswith("win"):
-            output = self._runner.run(
-                [*POWERSHELL_ARGS, WINDOWS_FIRMWARE_SCRIPT],
-                timeout=COMMAND_TIMEOUT_SECONDS,
-            )
-            return parse_windows_firmware(output)
+            try:
+                output = self._runner.run(
+                    [*POWERSHELL_ARGS, WINDOWS_FIRMWARE_SCRIPT],
+                    timeout=COMMAND_TIMEOUT_SECONDS,
+                )
+                firmware = parse_windows_firmware(output)
+            except CommandError:
+                firmware = self._windows_native().read_firmware()
+                if firmware == FirmwareInfo():
+                    raise
+                return firmware
+            if firmware == FirmwareInfo():
+                return self._windows_native().read_firmware()
+            return firmware
         if self._platform == "darwin":
             output = self._runner.run(
                 ["system_profiler", "SPHardwareDataType", "-json"]

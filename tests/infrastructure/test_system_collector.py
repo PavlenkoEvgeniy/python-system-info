@@ -3,7 +3,16 @@ import socket
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from system_info.domain.models import Driver, HostInfo
+import pytest
+
+from system_info.domain.models import (
+    Display,
+    Driver,
+    FirmwareInfo,
+    GraphicsAdapter,
+    HostInfo,
+    Printer,
+)
 from system_info.infrastructure import system_collector as sc
 from system_info.infrastructure.command_runner import CommandError
 from system_info.infrastructure.system_collector import SystemInfoCollector
@@ -773,3 +782,138 @@ def test_windows_scripts_project_properties_and_have_fallbacks():
     assert "Get-PnpDevice -Class Display" in sc.WINDOWS_GRAPHICS_SCRIPT
     assert "-Property" in sc.WINDOWS_DRIVERS_SCRIPT
     assert "HKLM:\\HARDWARE\\DESCRIPTION\\System\\BIOS" in sc.WINDOWS_FIRMWARE_SCRIPT
+
+
+class FakeNative:
+    def __init__(self, cpu=("", ""), graphics=((), ()), printers=(), firmware=None):
+        self.cpu = cpu
+        self.graphics = graphics
+        self.printers = printers
+        self.firmware = FirmwareInfo() if firmware is None else firmware
+
+    def read_cpu_identity(self):
+        return self.cpu
+
+    def read_graphics(self):
+        return self.graphics
+
+    def read_printers(self):
+        return self.printers
+
+    def read_firmware(self):
+        return self.firmware
+
+
+def make_windows_collector(runner, native=None):
+    return SystemInfoCollector(
+        runner=runner,
+        platform_name="win32",
+        psutil_module=make_psutil(),
+        platform_module=fake_platform(),
+        host_provider=lambda: HOST,
+        native_probe=native,
+    )
+
+
+def test_windows_native_probe_is_loaded_lazily(monkeypatch):
+    native = FakeNative()
+    monkeypatch.setattr(
+        sc.WindowsNativeProbe, "load", classmethod(lambda cls: native)
+    )
+    lazy = make_windows_collector(FakeRunner())
+    assert lazy._windows_native() is native
+    injected = make_windows_collector(FakeRunner(), native)
+    assert injected._windows_native() is native
+
+
+def test_cpu_identity_uses_native_fallback(tmp_path):
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    win_platform = fake_platform(processor=lambda: "FallbackCPU")
+    runner_err = FakeRunner({}, {ps_key(sc.WINDOWS_CPU_SCRIPT): "blocked"})
+    assert sc._cpu_identity(
+        "win32",
+        runner_err,
+        proc,
+        win_platform,
+        native=FakeNative(cpu=("Native CPU", "Native Vendor")),
+    ) == ("Native CPU", "Native Vendor")
+    assert sc._cpu_identity(
+        "win32",
+        runner_err,
+        proc,
+        win_platform,
+        native=FakeNative(),
+    ) == ("FallbackCPU", "")
+    runner_empty = FakeRunner({ps_key(sc.WINDOWS_CPU_SCRIPT): "[]"})
+    assert sc._cpu_identity(
+        "win32",
+        runner_empty,
+        proc,
+        win_platform,
+        native=FakeNative(cpu=("Native CPU", "")),
+    ) == ("Native CPU", "")
+
+
+def test_collect_cpu_windows_uses_native_probe():
+    collector = make_windows_collector(
+        FakeRunner({}, {ps_key(sc.WINDOWS_CPU_SCRIPT): "denied"}),
+        FakeNative(cpu=("Native CPU", "Vendor")),
+    )
+    cpu = collector._collect_cpu()
+    assert cpu.model == "Native CPU"
+    assert cpu.vendor == "Vendor"
+
+
+def test_windows_graphics_native_fallback():
+    native_graphics = (
+        (GraphicsAdapter("Native GPU"),),
+        (Display("DISPLAY1", "1920x1080", primary=True),),
+    )
+    runner_err = FakeRunner(
+        {}, {ps_key(sc.WINDOWS_GRAPHICS_SCRIPT): "powershell blocked"}
+    )
+    collector = make_windows_collector(
+        runner_err, FakeNative(graphics=native_graphics)
+    )
+    assert collector._collect_graphics() == native_graphics
+
+    collector._runner = FakeRunner({ps_key(sc.WINDOWS_GRAPHICS_SCRIPT): "[]"})
+    assert collector._collect_graphics() == native_graphics
+
+    with pytest.raises(CommandError):
+        make_windows_collector(runner_err, FakeNative())._collect_graphics()
+
+
+def test_windows_printers_native_fallback():
+    native_printers = (Printer("Native Printer", "Driver", "PORT"),)
+    runner_err = FakeRunner(
+        {}, {ps_key(sc.WINDOWS_PRINTERS_SCRIPT): "powershell blocked"}
+    )
+    collector = make_windows_collector(
+        runner_err, FakeNative(printers=native_printers)
+    )
+    assert collector._collect_printers() == native_printers
+
+    collector._runner = FakeRunner({ps_key(sc.WINDOWS_PRINTERS_SCRIPT): "[]"})
+    assert collector._collect_printers() == native_printers
+
+    with pytest.raises(CommandError):
+        make_windows_collector(runner_err, FakeNative())._collect_printers()
+
+
+def test_windows_firmware_native_fallback():
+    native_firmware = FirmwareInfo(bios_vendor="AMI", bios_version="1.0")
+    runner_err = FakeRunner(
+        {}, {ps_key(sc.WINDOWS_FIRMWARE_SCRIPT): "powershell blocked"}
+    )
+    collector = make_windows_collector(
+        runner_err, FakeNative(firmware=native_firmware)
+    )
+    assert collector._collect_firmware() == native_firmware
+
+    collector._runner = FakeRunner({ps_key(sc.WINDOWS_FIRMWARE_SCRIPT): "{}"})
+    assert collector._collect_firmware() == native_firmware
+
+    with pytest.raises(CommandError):
+        make_windows_collector(runner_err, FakeNative())._collect_firmware()

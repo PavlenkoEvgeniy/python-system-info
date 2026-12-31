@@ -24,6 +24,7 @@ PACKAGING_ICON = ROOT / "packaging" / "linux" / "system-info.png"
 S = 2048
 FINAL_SIZE = 1024
 PACKAGE_SIZE = 256
+ABOUT_SIZE = 96
 
 GRADIENT_START = (15, 118, 110)   # teal-700
 GRADIENT_END = (37, 99, 235)      # blue-600
@@ -303,11 +304,14 @@ def main() -> None:
     small = icon.resize((PACKAGE_SIZE, PACKAGE_SIZE), Image.Resampling.LANCZOS)
     small.save(PACKAGE / "icon.png", optimize=True)
     small.save(PACKAGING_ICON, optimize=True)
+    about = icon.resize((ABOUT_SIZE, ABOUT_SIZE), Image.Resampling.LANCZOS)
+    about.save(PACKAGE / "icon-about.png", optimize=True)
 
     print(f"Wrote {ASSETS / 'icon.png'}")
     print(f"Wrote {ASSETS / 'icon.ico'}")
     print(f"Wrote {ASSETS / 'icon.icns'}")
     print(f"Wrote {PACKAGE / 'icon.png'}")
+    print(f"Wrote {PACKAGE / 'icon-about.png'}")
     print(f"Wrote {PACKAGING_ICON}")
 
 
