@@ -59,40 +59,58 @@ from .parsers import (
 )
 
 POWERSHELL_ARGS = ("powershell", "-NoProfile", "-NonInteractive", "-Command")
-COMMAND_TIMEOUT_SECONDS = 10.0
-
-WINDOWS_CPU_SCRIPT = (
-    "Get-CimInstance Win32_Processor | Select-Object Name,Manufacturer "
-    "| ConvertTo-Json -Depth 3 -Compress"
+POWERSHELL_PREAMBLE = (
+    "$ProgressPreference='SilentlyContinue'; "
+    "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+    "$OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}; "
 )
-WINDOWS_DISKS_SCRIPT = (
+COMMAND_TIMEOUT_SECONDS = 30.0
+
+WINDOWS_CPU_SCRIPT = POWERSHELL_PREAMBLE + (
+    "Get-CimInstance -ClassName Win32_Processor -Property Name,Manufacturer "
+    "| Select-Object Name,Manufacturer | ConvertTo-Json -Depth 3 -Compress"
+)
+WINDOWS_DISKS_SCRIPT = POWERSHELL_PREAMBLE + (
     "Get-Disk | Select-Object Number,FriendlyName,SerialNumber,Size,MediaType "
     "| ConvertTo-Json -Depth 3 -Compress"
 )
-WINDOWS_GRAPHICS_SCRIPT = (
-    "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,"
-    "AdapterRAM,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,"
-    "CurrentRefreshRate | ConvertTo-Json -Depth 3 -Compress"
+WINDOWS_GRAPHICS_SCRIPT = POWERSHELL_PREAMBLE + (
+    "$gpus = @(Get-CimInstance -ClassName Win32_VideoController -Property "
+    "Name,AdapterCompatibility,AdapterRAM,DriverVersion,"
+    "CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate); "
+    "if (-not $gpus) { $gpus = @(Get-PnpDevice -Class Display -PresentOnly "
+    "| ForEach-Object { [pscustomobject]@{ Name = $_.FriendlyName } }); }; "
+    "$gpus | ConvertTo-Json -Depth 3 -Compress"
 )
-WINDOWS_DEVICES_SCRIPT = (
+WINDOWS_DEVICES_SCRIPT = POWERSHELL_PREAMBLE + (
     "Get-PnpDevice -PresentOnly | Select-Object Class,FriendlyName,InstanceId,Status "
     "| ConvertTo-Json -Depth 3 -Compress"
 )
-WINDOWS_PRINTERS_SCRIPT = (
-    "Get-CimInstance Win32_Printer | Select-Object Name,DriverName,PortName,"
+WINDOWS_PRINTERS_SCRIPT = POWERSHELL_PREAMBLE + (
+    "Get-CimInstance -ClassName Win32_Printer -Property Name,DriverName,PortName,"
+    "PrinterStatus,Shared,Default | Select-Object Name,DriverName,PortName,"
     "PrinterStatus,Shared,Default | ConvertTo-Json -Depth 3 -Compress"
 )
-WINDOWS_DRIVERS_SCRIPT = (
-    "Get-CimInstance Win32_PnPSignedDriver | Select-Object DeviceName,DriverVersion,"
-    "DriverProviderName,DriverDate | ConvertTo-Json -Depth 3 -Compress"
+WINDOWS_DRIVERS_SCRIPT = POWERSHELL_PREAMBLE + (
+    "@(Get-CimInstance -ClassName Win32_PnPSignedDriver -Property DeviceName,"
+    "DriverVersion,DriverProviderName,DriverDate "
+    "| Where-Object { $_.DeviceName }) | ConvertTo-Json -Depth 3 -Compress"
 )
-WINDOWS_FIRMWARE_SCRIPT = (
-    "$b = Get-CimInstance Win32_BIOS | Select-Object -First 1 Manufacturer,"
-    "SMBIOSBIOSVersion,ReleaseDate,SerialNumber; "
-    "$m = Get-CimInstance Win32_BaseBoard | Select-Object -First 1 Manufacturer,"
-    "Product,Version,SerialNumber; "
-    "$s = Get-CimInstance Win32_ComputerSystem | Select-Object -First 1 Model; "
-    "[pscustomobject]@{ Bios = $b; Board = $m; System = $s } "
+WINDOWS_FIRMWARE_SCRIPT = POWERSHELL_PREAMBLE + (
+    "$b = Get-CimInstance -ClassName Win32_BIOS -Property Manufacturer,"
+    "SMBIOSBIOSVersion,ReleaseDate,SerialNumber | Select-Object -First 1; "
+    "$m = Get-CimInstance -ClassName Win32_BaseBoard -Property Manufacturer,Product,"
+    "Version,SerialNumber | Select-Object -First 1; "
+    "$s = Get-CimInstance -ClassName Win32_ComputerSystem -Property Model "
+    "| Select-Object -First 1; "
+    "$r = Get-ItemProperty -Path 'HKLM:\\HARDWARE\\DESCRIPTION\\System\\BIOS' "
+    "-ErrorAction SilentlyContinue; "
+    "[pscustomobject]@{ Bios = $b; Board = $m; System = $s; "
+    "Registry = [pscustomobject]@{ BIOSVendor = $r.BIOSVendor; "
+    "BIOSVersion = $r.BIOSVersion; BIOSReleaseDate = $r.BIOSReleaseDate; "
+    "BaseBoardManufacturer = $r.BaseBoardManufacturer; "
+    "BaseBoardProduct = $r.BaseBoardProduct; BaseBoardVersion = $r.BaseBoardVersion; "
+    "SystemProductName = $r.SystemProductName } } "
     "| ConvertTo-Json -Depth 5 -Compress"
 )
 

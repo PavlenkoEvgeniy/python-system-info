@@ -315,7 +315,6 @@ def test_refresh_error_shows_dialog_and_keeps_save_disabled(tk_root):
     window._message_dialog.window.destroy()
     window.close()
 
-
 def test_start_collection_on_init(tk_root, sample_result):
     window = make_window(tk_root, collect=FakeCollect(result=sample_result), start_collection=True)
     assert pump(tk_root, lambda: window.snapshot is not None)

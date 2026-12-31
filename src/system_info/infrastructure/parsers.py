@@ -78,12 +78,17 @@ def _int(value: object) -> int:
         return 0
 
 
+def _json_payload(text: str) -> Any:
+    """Decode JSON text, tolerating a leading UTF-8 BOM and invalid input."""
+    try:
+        return json.loads(text.lstrip("\ufeff"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def _json_items(text: str) -> List[Dict[str, Any]]:
     """Decode JSON into a list of objects; invalid input yields an empty list."""
-    try:
-        payload = json.loads(text)
-    except (TypeError, ValueError):
-        return []
+    payload = _json_payload(text)
     if isinstance(payload, dict):
         return [payload]
     if isinstance(payload, list):
@@ -93,10 +98,7 @@ def _json_items(text: str) -> List[Dict[str, Any]]:
 
 def _json_list(text: str, key: str) -> List[Any]:
     """Decode a JSON object and return its list property ``key``."""
-    try:
-        payload = json.loads(text)
-    except (TypeError, ValueError):
-        return []
+    payload = _json_payload(text)
     if not isinstance(payload, dict):
         return []
     value = payload.get(key)
@@ -653,24 +655,42 @@ def _object_field(payload: Dict[str, Any], key: str) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+_REGISTRY_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+
+
+def _normalize_registry_date(value: object) -> str:
+    """Convert a registry ``MM/DD/YYYY`` BIOS date to ISO, else return the text."""
+    text = _text(value)
+    match = _REGISTRY_DATE_RE.match(text)
+    if match is None:
+        return text
+    month, day, year = match.groups()
+    return f"{year}-{int(month):02d}-{int(day):02d}"
+
+
 def parse_windows_firmware(text: str) -> FirmwareInfo:
     """Parse the combined BIOS/BaseBoard/ComputerSystem PowerShell JSON."""
-    try:
-        payload = json.loads(text)
-    except (TypeError, ValueError):
-        return FirmwareInfo()
+    payload = _json_payload(text)
     if not isinstance(payload, dict):
         return FirmwareInfo()
     bios = _object_field(payload, "Bios")
     board = _object_field(payload, "Board")
     system = _object_field(payload, "System")
+    registry = _object_field(payload, "Registry")
     return FirmwareInfo(
-        bios_vendor=_text(bios.get("Manufacturer")),
-        bios_version=_text(bios.get("SMBIOSBIOSVersion")),
-        bios_date=_clean_wmi_date(bios.get("ReleaseDate")),
-        board_vendor=_text(board.get("Manufacturer")),
-        board_name=_text(board.get("Product")),
-        board_version=_text(board.get("Version")),
-        product_name=_text(system.get("Model")),
+        bios_vendor=_text(bios.get("Manufacturer"))
+        or _text(registry.get("BIOSVendor")),
+        bios_version=_text(bios.get("SMBIOSBIOSVersion"))
+        or _text(registry.get("BIOSVersion")),
+        bios_date=_clean_wmi_date(bios.get("ReleaseDate"))
+        or _normalize_registry_date(registry.get("BIOSReleaseDate")),
+        board_vendor=_text(board.get("Manufacturer"))
+        or _text(registry.get("BaseBoardManufacturer")),
+        board_name=_text(board.get("Product"))
+        or _text(registry.get("BaseBoardProduct")),
+        board_version=_text(board.get("Version"))
+        or _text(registry.get("BaseBoardVersion")),
+        product_name=_text(system.get("Model"))
+        or _text(registry.get("SystemProductName")),
         serial=_text(bios.get("SerialNumber")),
     )
