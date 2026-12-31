@@ -658,7 +658,7 @@ def _object_field(payload: Dict[str, Any], key: str) -> Dict[str, Any]:
 _REGISTRY_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 
 
-def _normalize_registry_date(value: object) -> str:
+def normalize_registry_date(value: object) -> str:
     """Convert a registry ``MM/DD/YYYY`` BIOS date to ISO, else return the text."""
     text = _text(value)
     match = _REGISTRY_DATE_RE.match(text)
@@ -683,7 +683,7 @@ def parse_windows_firmware(text: str) -> FirmwareInfo:
         bios_version=_text(bios.get("SMBIOSBIOSVersion"))
         or _text(registry.get("BIOSVersion")),
         bios_date=_clean_wmi_date(bios.get("ReleaseDate"))
-        or _normalize_registry_date(registry.get("BIOSReleaseDate")),
+        or normalize_registry_date(registry.get("BIOSReleaseDate")),
         board_vendor=_text(board.get("Manufacturer"))
         or _text(registry.get("BaseBoardManufacturer")),
         board_name=_text(board.get("Product"))

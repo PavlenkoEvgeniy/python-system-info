@@ -94,9 +94,9 @@ infrastructure ───┼──► application ──► domain
   section in fixed order; empty sections render `(none)`; output is UTF-8 with LF.
 - **The icon PNG is loaded by Tk directly.** No Pillow at runtime; `Pillow` is only in
   the dev extra for `tools/generate_icon.py`.
-- **Bundled resources resolve from the package directory.** `src/system_info/icon.png`
-  and `ui/locales/*.json` are declared in `[tool.setuptools.package-data]` and bundled
-  with `--collect-data=system_info`.
+- **Bundled resources resolve from the package directory.** `src/system_info/icon.png`,
+  `src/system_info/icon-about.png`, and `ui/locales/*.json` are declared in
+  `[tool.setuptools.package-data]` and bundled with `--collect-data=system_info`.
 - **Version consistency.** `src/system_info/__init__.py`, `config.AppConfig.version`,
   `pyproject.toml`, and the README `**Version:**` line carry the same version;
   `tests/test_version.py` enforces it.
@@ -123,8 +123,9 @@ infrastructure ───┼──► application ──► domain
 ## Packaging and icons
 
 - Build-time icons: `assets/icon.png` (Linux), `assets/icon.ico` (Windows),
-  `assets/icon.icns` (macOS). The bundled window/About icon is
-  `src/system_info/icon.png`; the Linux package icon is
+  `assets/icon.icns` (macOS). The bundled window icon is
+  `src/system_info/icon.png`, the 96 px About dialog icon is
+  `src/system_info/icon-about.png`; the Linux package icon is
   `packaging/linux/system-info.png`.
 - Release assets are installers, not raw PyInstaller binaries:
   - Linux: `.deb` and `.rpm` built by `packaging/linux/build_packages.sh`; both install

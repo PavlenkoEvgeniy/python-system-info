@@ -149,7 +149,7 @@
   "dialog.save.title": "Сохранить отчёт о системе",
   "dialog.save.filetype_txt": "Текстовые файлы",
   "dialog.save.filetype_all": "Все файлы",
-  "about.title": "О программе System Info",
+  "about.title": "О программе {name}",
   "about.version": "Версия {version}",
   "about.license": "Лицензия: MIT",
   "about.copyright": "© 2026 Павленко Евгений",

@@ -24,7 +24,7 @@ def _texts(widget):
 def test_about_dialog_content_and_close(tk_root):
     dialog = AboutDialog(tk_root)
     tk_root.update_idletasks()
-    assert dialog.window.title() == tr("about.title")
+    assert dialog.window.title() == tr("about.title", name="System Info")
     texts = " | ".join(_texts(dialog.window))
     assert "System Info" in texts
     assert f"Version {__version__}" in texts
@@ -38,7 +38,7 @@ def test_about_dialog_content_and_close(tk_root):
 
 
 def test_about_dialog_without_icon(tk_root, monkeypatch):
-    monkeypatch.setattr(dialogs, "load_about_icon", lambda master, size: None)
+    monkeypatch.setattr(dialogs, "load_about_icon", lambda master, size=96: None)
     dialog = AboutDialog(tk_root)
     tk_root.update_idletasks()
     assert dialog.window.winfo_exists()

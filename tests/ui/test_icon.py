@@ -5,6 +5,9 @@ def test_package_icon_exists():
     path = icon.package_icon_path()
     assert path.exists()
     assert path.name == "icon.png"
+    about = icon.about_icon_path()
+    assert about.exists()
+    assert about.name == "icon-about.png"
 
 
 def test_load_window_icon(tk_root):
@@ -15,6 +18,9 @@ def test_load_window_icon(tk_root):
 
 
 def test_load_about_icon_scales_and_handles_large_size(tk_root):
+    default = icon.load_about_icon(tk_root)
+    assert default is not None
+    assert default.width() == 96
     small = icon.load_about_icon(tk_root, 128)
     assert small is not None
     assert small.width() == 128
@@ -26,5 +32,7 @@ def test_load_about_icon_scales_and_handles_large_size(tk_root):
 def test_icon_load_failures_return_none(tk_root, tmp_path, monkeypatch):
     missing = tmp_path / "missing.png"
     monkeypatch.setattr(icon, "package_icon_path", lambda: missing)
+    monkeypatch.setattr(icon, "about_icon_path", lambda: missing)
     assert icon.load_window_icon(tk_root) is None
     assert icon.load_about_icon(tk_root) is None
+    assert icon.load_about_icon(tk_root, 128) is None
