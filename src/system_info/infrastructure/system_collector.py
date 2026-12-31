@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import getpass
 import locale
+import os
 import platform
+import shutil
 import socket
 import time
 from datetime import datetime
@@ -59,7 +61,35 @@ from .parsers import (
     parse_xrandr_monitors,
 )
 
-POWERSHELL_ARGS = ("powershell", "-NoProfile", "-NonInteractive", "-Command")
+def _is_windows(platform_name: str) -> bool:
+    """Return True for both ``platform.system()`` and ``sys.platform`` values."""
+    return platform_name.lower().startswith("win")
+
+
+def _resolve_powershell() -> str:
+    """Find a PowerShell executable, preferring PATH and known Windows paths."""
+    if shutil.which("powershell"):
+        return "powershell"
+    if os.name == "nt":
+        windows_root = os.environ.get("SystemRoot") or r"C:\Windows"
+        for relative in (
+            os.path.join("System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+            os.path.join("Sysnative", "WindowsPowerShell", "v1.0", "powershell.exe"),
+        ):
+            candidate = os.path.join(windows_root, relative)
+            if os.path.exists(candidate):
+                return candidate
+    if shutil.which("pwsh"):
+        return "pwsh"
+    return "powershell"
+
+
+POWERSHELL_ARGS = (
+    _resolve_powershell(),
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+)
 POWERSHELL_PREAMBLE = (
     "$ProgressPreference='SilentlyContinue'; "
     "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
@@ -167,7 +197,7 @@ def _os_name(
     os_release: Path,
     platform_module: Any,
 ) -> str:
-    if platform_name.startswith("win"):
+    if _is_windows(platform_name):
         release, _version, _csd, _ptype = platform_module.win32_ver()
         edition = platform_module.win32_edition()
         return " ".join(part for part in ("Windows", edition, release) if part)
@@ -195,7 +225,7 @@ def _cpu_identity(
     platform_module: Any,
     native: Optional[WindowsNativeProbe] = None,
 ) -> Tuple[str, str]:
-    if platform_name.startswith("win"):
+    if _is_windows(platform_name):
         try:
             output = runner.run(
                 [*POWERSHELL_ARGS, WINDOWS_CPU_SCRIPT],
@@ -308,7 +338,7 @@ class SystemInfoCollector:
             self._platform_module,
             (
                 self._windows_native()
-                if self._platform.startswith("win")
+                if _is_windows(self._platform)
                 else None
             ),
         )
@@ -321,7 +351,7 @@ class SystemInfoCollector:
         else:
             current = 0.0
             maximum = 0.0
-        usage = float(psutil_module.cpu_percent(interval=None) or 0.0)
+        usage = float(psutil_module.cpu_percent(interval=0.1) or 0.0)
         return CpuInfo(
             model=model,
             vendor=vendor,
@@ -373,7 +403,7 @@ class SystemInfoCollector:
         return tuple(partitions)
 
     def _collect_disks(self) -> Tuple[DiskDevice, ...]:
-        if self._platform.startswith("win"):
+        if _is_windows(self._platform):
             output = self._runner.run(
                 [*POWERSHELL_ARGS, WINDOWS_DISKS_SCRIPT],
                 timeout=COMMAND_TIMEOUT_SECONDS,
@@ -389,7 +419,7 @@ class SystemInfoCollector:
     def _collect_graphics(
         self,
     ) -> Tuple[Tuple[GraphicsAdapter, ...], Tuple[Display, ...]]:
-        if self._platform.startswith("win"):
+        if _is_windows(self._platform):
             try:
                 output = self._runner.run(
                     [*POWERSHELL_ARGS, WINDOWS_GRAPHICS_SCRIPT],
@@ -460,7 +490,7 @@ class SystemInfoCollector:
         return tuple(adapters)
 
     def _collect_devices(self) -> Tuple[HardwareDevice, ...]:
-        if self._platform.startswith("win"):
+        if _is_windows(self._platform):
             output = self._runner.run(
                 [*POWERSHELL_ARGS, WINDOWS_DEVICES_SCRIPT],
                 timeout=COMMAND_TIMEOUT_SECONDS,
@@ -483,7 +513,7 @@ class SystemInfoCollector:
         return tuple(devices)
 
     def _collect_printers(self) -> Tuple[Printer, ...]:
-        if self._platform.startswith("win"):
+        if _is_windows(self._platform):
             try:
                 output = self._runner.run(
                     [*POWERSHELL_ARGS, WINDOWS_PRINTERS_SCRIPT],
@@ -511,7 +541,7 @@ class SystemInfoCollector:
         return parse_lpstat(printers_text, devices_text, default_text)
 
     def _collect_drivers(self) -> Tuple[Driver, ...]:
-        if self._platform.startswith("win"):
+        if _is_windows(self._platform):
             output = self._runner.run(
                 [*POWERSHELL_ARGS, WINDOWS_DRIVERS_SCRIPT],
                 timeout=COMMAND_TIMEOUT_SECONDS,
@@ -529,7 +559,7 @@ class SystemInfoCollector:
         return parse_lsmod(output, version_for=version_for)
 
     def _collect_firmware(self) -> FirmwareInfo:
-        if self._platform.startswith("win"):
+        if _is_windows(self._platform):
             try:
                 output = self._runner.run(
                     [*POWERSHELL_ARGS, WINDOWS_FIRMWARE_SCRIPT],

@@ -54,8 +54,8 @@ TAB_SPECS: List[Dict[str, Any]] = [
                 "key": "summary",
                 "caption": None,
                 "columns": [
-                    Column("field", "column.summary.field", 220),
-                    Column("value", "column.summary.value", 860),
+                    Column("field", "column.summary.field", 300),
+                    Column("value", "column.summary.value", 780),
                 ],
             }
         ],
@@ -68,8 +68,8 @@ TAB_SPECS: List[Dict[str, Any]] = [
                 "key": "system",
                 "caption": None,
                 "columns": [
-                    Column("field", "column.summary.field", 220),
-                    Column("value", "column.summary.value", 860),
+                    Column("field", "column.summary.field", 300),
+                    Column("value", "column.summary.value", 780),
                 ],
             }
         ],
@@ -82,8 +82,8 @@ TAB_SPECS: List[Dict[str, Any]] = [
                 "key": "cpu",
                 "caption": None,
                 "columns": [
-                    Column("field", "column.summary.field", 220),
-                    Column("value", "column.summary.value", 860),
+                    Column("field", "column.summary.field", 300),
+                    Column("value", "column.summary.value", 780),
                 ],
             }
         ],
@@ -96,8 +96,8 @@ TAB_SPECS: List[Dict[str, Any]] = [
                 "key": "memory",
                 "caption": None,
                 "columns": [
-                    Column("field", "column.summary.field", 220),
-                    Column("value", "column.summary.value", 860),
+                    Column("field", "column.summary.field", 300),
+                    Column("value", "column.summary.value", 780),
                 ],
             }
         ],
@@ -167,7 +167,7 @@ TAB_SPECS: List[Dict[str, Any]] = [
                 "key": "network",
                 "caption": None,
                 "columns": [
-                    Column("name", "column.network.name", 110),
+                    Column("name", "column.network.name", 180),
                     Column("mac", "column.network.mac", 140),
                     Column("ipv4", "column.network.ipv4", 150),
                     Column("ipv6", "column.network.ipv6", 190),
@@ -240,8 +240,8 @@ TAB_SPECS: List[Dict[str, Any]] = [
                 "key": "firmware",
                 "caption": None,
                 "columns": [
-                    Column("field", "column.summary.field", 220),
-                    Column("value", "column.summary.value", 860),
+                    Column("field", "column.summary.field", 300),
+                    Column("value", "column.summary.value", 780),
                 ],
             }
         ],

@@ -917,3 +917,88 @@ def test_windows_firmware_native_fallback():
 
     with pytest.raises(CommandError):
         make_windows_collector(runner_err, FakeNative())._collect_firmware()
+
+
+def test_collect_windows_runtime_platform_name(tmp_path):
+    runner = FakeRunner(WINDOWS_RESPONSES)
+    collector = SystemInfoCollector(
+        runner=runner,
+        platform_name="Windows",
+        proc_root=tmp_path / "proc",
+        os_release=tmp_path / "os-release",
+        psutil_module=make_psutil(),
+        platform_module=fake_platform(
+            system=lambda: "Windows",
+            win32_ver=lambda: ("11", "10.0.26200", "", ""),
+            win32_edition=lambda: "Professional",
+        ),
+        host_provider=lambda: HOST,
+    )
+    result = collector.collect()
+    assert result.notes == ()
+    assert result.snapshot.system.name == "Windows Professional 11"
+    assert result.snapshot.cpu.model == "Intel(R) Core(TM) i7"
+    assert result.snapshot.disks[0].name == "Disk 0"
+    assert result.snapshot.graphics[0].name == "NVIDIA GeForce"
+    assert result.snapshot.devices[0].name == "USB Mouse"
+    assert result.snapshot.printers[0].name == "Microsoft Print to PDF"
+    assert result.snapshot.drivers[0].name == "NVIDIA GeForce"
+    assert result.snapshot.firmware.bios_vendor == "Dell Inc."
+    assert not any(
+        key[0] in ("lsblk", "lspci", "lsmod") for key, _timeout in runner.calls
+    )
+
+
+def test_is_windows_accepts_platform_names():
+    assert sc._is_windows("Windows")
+    assert sc._is_windows("win32")
+    assert not sc._is_windows("Linux")
+    assert not sc._is_windows("Darwin")
+
+
+def test_resolve_powershell_prefers_path(monkeypatch):
+    monkeypatch.setattr(
+        sc.shutil,
+        "which",
+        lambda name: "found" if name == "powershell" else None,
+    )
+    assert sc._resolve_powershell() == "powershell"
+
+
+def test_resolve_powershell_uses_system_root_paths(monkeypatch, tmp_path):
+    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
+    monkeypatch.setattr(sc.os, "name", "nt")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    system32 = (
+        tmp_path / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    )
+    system32.parent.mkdir(parents=True)
+    system32.write_text("", encoding="utf-8")
+    assert sc._resolve_powershell() == str(system32)
+
+    system32.unlink()
+    sysnative = (
+        tmp_path / "Sysnative" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    )
+    sysnative.parent.mkdir(parents=True)
+    sysnative.write_text("", encoding="utf-8")
+    assert sc._resolve_powershell() == str(sysnative)
+
+
+def test_resolve_powershell_falls_back_to_pwsh_then_default(monkeypatch, tmp_path):
+    monkeypatch.setattr(sc.os, "name", "nt")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setattr(
+        sc.shutil,
+        "which",
+        lambda name: "/usr/bin/pwsh" if name == "pwsh" else None,
+    )
+    assert sc._resolve_powershell() == "pwsh"
+    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
+    assert sc._resolve_powershell() == "powershell"
+
+
+def test_resolve_powershell_skips_windows_paths_on_posix(monkeypatch):
+    monkeypatch.setattr(sc.os, "name", "posix")
+    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
+    assert sc._resolve_powershell() == "powershell"

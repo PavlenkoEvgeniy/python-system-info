@@ -60,6 +60,27 @@ printers, loaded drivers, and firmware identity.
   Win32 reads (BIOS key, processor key, display class key, spooler keys,
   `GetSystemMetrics`) and does not fail collection
 
+#### Scenario: Windows host reported as Windows
+- **WHEN** `platform.system()` returns `"Windows"` rather than `"win32"`
+- **THEN** every Windows collector branch runs: OS name, CPU identity, Disks, Graphics,
+  Devices, Printers, Drivers, and Firmware use their Windows probes and never invoke
+  Linux commands such as `lsblk`, `lspci`, or `lsmod`
+
+#### Scenario: PowerShell executable is not on PATH
+- **WHEN** `powershell` cannot be found on PATH on Windows
+- **THEN** the collector uses the absolute `SystemRoot\System32\WindowsPowerShell\v1.0\
+  powershell.exe` path (or `pwsh` if present) before recording a collection note
+
+#### Scenario: CPU usage on first collection
+- **WHEN** the first snapshot is collected
+- **THEN** CPU usage is measured from a short sampling interval instead of reporting a
+  placeholder zero
+
+#### Scenario: Summary and network labels are readable
+- **WHEN** the window renders Summary, System, CPU, Memory, Firmware, or Network
+- **THEN** field labels such as "Operating system" and interface names fit without being
+  clipped by their column width
+
 ### Requirement: Collection degrades gracefully
 
 A failure in one section SHALL NOT abort the snapshot. The application SHALL record a
