@@ -41,6 +41,18 @@ printers, loaded drivers, and firmware identity.
 - **THEN** the snapshot includes vendor, version, date, board, product name, and serial
   number
 
+#### Scenario: Windows probes tolerate encoding and slow CIM classes
+- **WHEN** Windows PowerShell writes UTF-8 with a BOM, the system code page, or a slow
+  signed-driver query takes longer than ten seconds
+- **THEN** the snapshot still decodes the JSON and lists graphics adapters, displays,
+  signed drivers, and firmware on Windows
+
+#### Scenario: Windows graphics and firmware fallbacks
+- **WHEN** the Windows graphics CIM query returns no adapters or the firmware CIM query
+  has missing fields
+- **THEN** graphics fall back to present display devices and firmware fields fall back to
+  the Windows BIOS registry values
+
 ### Requirement: Collection degrades gracefully
 
 A failure in one section SHALL NOT abort the snapshot. The application SHALL record a

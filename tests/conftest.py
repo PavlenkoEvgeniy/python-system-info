@@ -1,3 +1,4 @@
+import gc
 from datetime import datetime, timezone
 
 import pytest
@@ -43,6 +44,7 @@ def tk_root():
         root.destroy()
     except tk.TclError:
         pass
+    gc.collect()
 
 
 @pytest.fixture

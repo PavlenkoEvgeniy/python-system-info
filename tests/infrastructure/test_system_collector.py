@@ -763,3 +763,13 @@ def test_section_failures_become_notes(tmp_path, monkeypatch):
     assert result.snapshot.devices == ()
     assert len(result.snapshot.partitions) == 1
     assert result.snapshot.firmware.bios_vendor == ""
+
+
+def test_windows_scripts_project_properties_and_have_fallbacks():
+    assert sc.COMMAND_TIMEOUT_SECONDS >= 30.0
+    assert "Encoding]::UTF8" in sc.POWERSHELL_PREAMBLE
+    assert "-Property" in sc.WINDOWS_CPU_SCRIPT
+    assert "-Property" in sc.WINDOWS_GRAPHICS_SCRIPT
+    assert "Get-PnpDevice -Class Display" in sc.WINDOWS_GRAPHICS_SCRIPT
+    assert "-Property" in sc.WINDOWS_DRIVERS_SCRIPT
+    assert "HKLM:\\HARDWARE\\DESCRIPTION\\System\\BIOS" in sc.WINDOWS_FIRMWARE_SCRIPT

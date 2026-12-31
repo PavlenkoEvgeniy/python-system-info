@@ -97,6 +97,11 @@ def test_parse_windows_cpu_variants():
     assert parse_windows_cpu("5") == ("", "")
     assert parse_windows_cpu("not json") == ("", "")
     assert parse_windows_cpu('[1, {"Name": 5, "Manufacturer": null}]') == ("", "")
+    assert parse_windows_cpu("\ufeff" + '{"Name": "BOM", "Manufacturer": "V"}') == (
+        "BOM",
+        "V",
+    )
+    assert parse_windows_cpu(None) == ("", "")
 
 
 def test_parse_lsblk_disks_filters_pseudo_devices():
@@ -637,3 +642,34 @@ def test_parse_windows_firmware_variants():
     assert parse_windows_firmware("broken") == FirmwareInfo()
     assert parse_windows_firmware("[]") == FirmwareInfo()
     assert parse_windows_firmware("{}") == FirmwareInfo()
+
+
+def test_parse_windows_firmware_registry_fallback():
+    payload = {
+        "Bios": None,
+        "Board": {"Manufacturer": ""},
+        "System": {},
+        "Registry": {
+            "BIOSVendor": "American Megatrends",
+            "BIOSVersion": "5.0",
+            "BIOSReleaseDate": "05/12/2023",
+            "BaseBoardManufacturer": "ASUSTeK",
+            "BaseBoardProduct": "X570",
+            "BaseBoardVersion": "Rev 1.0",
+            "SystemProductName": "Custom PC",
+        },
+    }
+    assert parse_windows_firmware("\ufeff" + json.dumps(payload)) == FirmwareInfo(
+        bios_vendor="American Megatrends",
+        bios_version="5.0",
+        bios_date="2023-05-12",
+        board_vendor="ASUSTeK",
+        board_name="X570",
+        board_version="Rev 1.0",
+        product_name="Custom PC",
+    )
+    other_date = {
+        "Registry": {"BIOSReleaseDate": "2023-05-01", "BaseBoardProduct": ""}
+    }
+    assert parse_windows_firmware(json.dumps(other_date)).bios_date == "2023-05-01"
+    assert parse_windows_firmware(json.dumps({"Registry": {}})) == FirmwareInfo()
