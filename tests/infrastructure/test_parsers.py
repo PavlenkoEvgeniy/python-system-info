@@ -26,13 +26,7 @@ from system_info.infrastructure.parsers import (
     parse_pci_graphics,
     parse_proc_cpuinfo,
     parse_sw_vers,
-    parse_windows_cpu,
-    parse_windows_devices,
-    parse_windows_disks,
-    parse_windows_drivers,
-    parse_windows_firmware,
-    parse_windows_graphics,
-    parse_windows_printers,
+    parse_driverquery_csv,
     parse_xrandr_monitors,
 )
 
@@ -81,29 +75,6 @@ def test_parse_proc_cpuinfo_variants():
     assert parse_proc_cpuinfo("") == ("", "")
 
 
-def test_parse_windows_cpu_variants():
-    assert parse_windows_cpu('{"Name": "AMD Ryzen", "Manufacturer": "AMD"}') == (
-        "AMD Ryzen",
-        "AMD",
-    )
-    items = json.dumps(
-        [
-            {"Name": "First", "Manufacturer": "Vendor"},
-            {"Name": "Second", "Manufacturer": "Other"},
-        ]
-    )
-    assert parse_windows_cpu(items) == ("First", "Vendor")
-    assert parse_windows_cpu("[]") == ("", "")
-    assert parse_windows_cpu("5") == ("", "")
-    assert parse_windows_cpu("not json") == ("", "")
-    assert parse_windows_cpu('[1, {"Name": 5, "Manufacturer": null}]') == ("", "")
-    assert parse_windows_cpu("\ufeff" + '{"Name": "BOM", "Manufacturer": "V"}') == (
-        "BOM",
-        "V",
-    )
-    assert parse_windows_cpu(None) == ("", "")
-
-
 def test_parse_lsblk_disks_filters_pseudo_devices():
     payload = {
         "blockdevices": [
@@ -135,27 +106,6 @@ def test_parse_lsblk_disks_filters_pseudo_devices():
     assert parse_lsblk_disks("not json") == ()
     assert parse_lsblk_disks("[]") == ()
     assert parse_lsblk_disks('{"blockdevices": "no"}') == ()
-
-
-def test_parse_windows_disks_variants():
-    payload = [
-        {
-            "Number": 0,
-            "FriendlyName": "Samsung SSD",
-            "SerialNumber": "SN1",
-            "Size": 1000,
-            "MediaType": "SSD",
-        },
-        {"FriendlyName": "Only Friendly"},
-        {"Number": "1"},
-        {"Number": 2},
-    ]
-    assert parse_windows_disks(json.dumps(payload)) == (
-        DiskDevice("Disk 0", "Samsung SSD", "SN1", 1000, "SSD"),
-        DiskDevice("Only Friendly", "Only Friendly", "", 0, ""),
-        DiskDevice("Disk 2", "", "", 0, ""),
-    )
-    assert parse_windows_disks("broken") == ()
 
 
 PCI_TEXT = (
@@ -300,96 +250,6 @@ def test_parse_lpstat_combines_printers_devices_and_default():
         Printer("Weird", "", "", "unknown", False, False),
     )
     assert parse_lpstat("") == ()
-
-
-def test_parse_windows_printers_variants():
-    payload = [
-        {
-            "Name": "Microsoft Print to PDF",
-            "DriverName": "Microsoft Print To PDF",
-            "PortName": "PORTPROMPT:",
-            "PrinterStatus": 3,
-            "Default": True,
-            "Shared": False,
-        },
-        {
-            "Name": "Shared Printer",
-            "DriverName": "Generic",
-            "PortName": "IP_1",
-            "PrinterStatus": "Normal",
-            "Default": False,
-            "Shared": True,
-        },
-        {
-            "Name": "Other Status",
-            "PrinterStatus": 99,
-        },
-        {
-            "Name": "Boolean Status",
-            "PrinterStatus": True,
-        },
-        {"DriverName": "No name"},
-        "junk",
-    ]
-    assert parse_windows_printers(json.dumps(payload)) == (
-        Printer(
-            "Microsoft Print to PDF",
-            "Microsoft Print To PDF",
-            "PORTPROMPT:",
-            "idle",
-            True,
-            False,
-        ),
-        Printer("Shared Printer", "Generic", "IP_1", "Normal", False, True),
-        Printer("Other Status", status=""),
-        Printer("Boolean Status", status=""),
-    )
-    assert parse_windows_printers("broken") == ()
-
-
-def test_parse_windows_graphics_variants():
-    payload = [
-        {
-            "Name": "GPU 1",
-            "AdapterCompatibility": "NVIDIA",
-            "AdapterRAM": 4294967296,
-            "DriverVersion": "1.2.3",
-            "CurrentHorizontalResolution": 1920,
-            "CurrentVerticalResolution": 1080,
-            "CurrentRefreshRate": 60,
-        },
-        {
-            "Name": "GPU 2",
-            "CurrentHorizontalResolution": 0,
-            "CurrentVerticalResolution": 1080,
-        },
-        {
-            "Name": "GPU 3",
-            "CurrentHorizontalResolution": 1280,
-            "CurrentVerticalResolution": 720,
-            "CurrentRefreshRate": 0,
-        },
-        {
-            "Name": "GPU 4",
-            "CurrentHorizontalResolution": 800,
-            "CurrentVerticalResolution": 600,
-            "CurrentRefreshRate": 75,
-        },
-        {"DriverVersion": "no name"},
-    ]
-    adapters, displays = parse_windows_graphics(json.dumps(payload))
-    assert adapters == (
-        GraphicsAdapter("GPU 1", "NVIDIA", 4294967296, driver_version="1.2.3"),
-        GraphicsAdapter("GPU 2"),
-        GraphicsAdapter("GPU 3"),
-        GraphicsAdapter("GPU 4"),
-    )
-    assert displays == (
-        Display("GPU 1", "1920x1080", 60, True),
-        Display("GPU 3", "1280x720", None, False),
-        Display("GPU 4", "800x600", 75, False),
-    )
-    assert parse_windows_graphics("broken") == ((), ())
 
 
 def test_parse_xrandr_monitors_variants():
@@ -540,54 +400,6 @@ def test_parse_macos_hardware_variants():
     assert parse_macos_hardware("broken") == FirmwareInfo()
 
 
-def test_parse_windows_devices_variants():
-    payload = [
-        {
-            "FriendlyName": "USB Mouse",
-            "InstanceId": "USB\\VID_046D&PID_C52B\\1",
-            "Status": "OK",
-            "Class": "Mouse",
-        },
-        {
-            "FriendlyName": "PCI GPU",
-            "InstanceId": "PCI\\VEN_10DE",
-            "Status": "OK",
-        },
-        {
-            "FriendlyName": "No Instance",
-            "Class": "Net",
-        },
-        {"FriendlyName": "Nothing"},
-        {"Class": "NoName"},
-        "junk",
-    ]
-    assert parse_windows_devices(json.dumps(payload)) == (
-        HardwareDevice("USB", "USB Mouse", status="OK", detail="USB\\VID_046D&PID_C52B\\1"),
-        HardwareDevice("PCI", "PCI GPU", status="OK", detail="PCI\\VEN_10DE"),
-        HardwareDevice("Net", "No Instance"),
-        HardwareDevice("PnP", "Nothing"),
-    )
-    assert parse_windows_devices("broken") == ()
-
-
-def test_parse_windows_drivers_variants():
-    payload = [
-        {
-            "DeviceName": "NVIDIA GeForce",
-            "DriverVersion": "31.0.15",
-            "DriverProviderName": "NVIDIA",
-            "DriverDate": "2024-01-01T00:00:00",
-        },
-        {"DeviceName": "No Version"},
-        {"DriverVersion": "no name"},
-    ]
-    assert parse_windows_drivers(json.dumps(payload)) == (
-        Driver("NVIDIA GeForce", "31.0.15", "NVIDIA", "2024-01-01T00:00:00"),
-        Driver("No Version"),
-    )
-    assert parse_windows_drivers("broken") == ()
-
-
 def test_parse_macos_drivers_variants():
     text = (
         "Index Refs Address            Size       Wired      Name (Version) UUID <Linked Against>\n"
@@ -602,74 +414,17 @@ def test_parse_macos_drivers_variants():
     assert parse_macos_drivers("") == ()
 
 
-def test_parse_windows_firmware_variants():
-    payload = {
-        "Bios": {
-            "Manufacturer": "Dell Inc.",
-            "SMBIOSBIOSVersion": "1.2.3",
-            "ReleaseDate": "/Date(1704067200000)/",
-            "SerialNumber": "BIOS-SN",
-        },
-        "Board": {
-            "Manufacturer": "Dell Inc.",
-            "Product": "0ABC",
-            "Version": "A00",
-            "SerialNumber": "BOARD-SN",
-        },
-        "System": {"Model": "Latitude 7400"},
-    }
-    assert parse_windows_firmware(json.dumps(payload)) == FirmwareInfo(
-        bios_vendor="Dell Inc.",
-        bios_version="1.2.3",
-        bios_date="2024-01-01",
-        board_vendor="Dell Inc.",
-        board_name="0ABC",
-        board_version="A00",
-        product_name="Latitude 7400",
-        serial="BIOS-SN",
+def test_parse_driverquery_csv_variants():
+    text = (
+        '"Module Name","Display Name","Driver Type","Link Date"\n'
+        '"ACPI","Microsoft ACPI Driver","System","01.01.2024"\n'
+        ',"Module Only","Kernel","02.02.2024"\n'
+        '"","","",""\n'
+        'bad\n'
     )
-    raw_date = {
-        "Bios": {"ReleaseDate": "2023-05-01T00:00:00"},
-        "Board": "not-a-dict",
-        "System": None,
-    }
-    assert parse_windows_firmware(json.dumps(raw_date)).bios_date == "2023-05-01T00:00:00"
-    huge = {"Bios": {"ReleaseDate": "/Date(999999999999999999999)/"}}
-    assert (
-        parse_windows_firmware(json.dumps(huge)).bios_date
-        == "/Date(999999999999999999999)/"
+    assert parse_driverquery_csv(text) == (
+        Driver("Microsoft ACPI Driver", date="01.01.2024"),
+        Driver("Module Only", date="02.02.2024"),
     )
-    assert parse_windows_firmware("broken") == FirmwareInfo()
-    assert parse_windows_firmware("[]") == FirmwareInfo()
-    assert parse_windows_firmware("{}") == FirmwareInfo()
-
-
-def test_parse_windows_firmware_registry_fallback():
-    payload = {
-        "Bios": None,
-        "Board": {"Manufacturer": ""},
-        "System": {},
-        "Registry": {
-            "BIOSVendor": "American Megatrends",
-            "BIOSVersion": "5.0",
-            "BIOSReleaseDate": "05/12/2023",
-            "BaseBoardManufacturer": "ASUSTeK",
-            "BaseBoardProduct": "X570",
-            "BaseBoardVersion": "Rev 1.0",
-            "SystemProductName": "Custom PC",
-        },
-    }
-    assert parse_windows_firmware("\ufeff" + json.dumps(payload)) == FirmwareInfo(
-        bios_vendor="American Megatrends",
-        bios_version="5.0",
-        bios_date="2023-05-12",
-        board_vendor="ASUSTeK",
-        board_name="X570",
-        board_version="Rev 1.0",
-        product_name="Custom PC",
-    )
-    other_date = {
-        "Registry": {"BIOSReleaseDate": "2023-05-01", "BaseBoardProduct": ""}
-    }
-    assert parse_windows_firmware(json.dumps(other_date)).bios_date == "2023-05-01"
-    assert parse_windows_firmware(json.dumps({"Registry": {}})) == FirmwareInfo()
+    assert parse_driverquery_csv("") == ()
+    assert parse_driverquery_csv('"header"\n') == ()

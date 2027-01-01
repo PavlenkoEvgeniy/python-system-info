@@ -41,35 +41,37 @@ printers, loaded drivers, and firmware identity.
 - **THEN** the snapshot includes vendor, version, date, board, product name, and serial
   number
 
-#### Scenario: Windows probes tolerate encoding and slow CIM classes
-- **WHEN** Windows PowerShell writes UTF-8 with a BOM, the system code page, or a slow
-  signed-driver query takes longer than ten seconds
-- **THEN** the snapshot still decodes the JSON and lists graphics adapters, displays,
-  signed drivers, and firmware on Windows
-
-#### Scenario: Windows graphics and firmware fallbacks
-- **WHEN** the Windows graphics CIM query returns no adapters or the firmware CIM query
-  has missing fields
-- **THEN** graphics fall back to present display devices and firmware fields fall back to
-  the Windows BIOS registry values
-
-#### Scenario: Windows native fallback without PowerShell
-- **WHEN** Windows PowerShell is blocked, missing, or returns no data for CPU identity,
-  graphics, printers, or firmware
-- **THEN** the snapshot still fills those sections from unprivileged native registry and
-  Win32 reads (BIOS key, processor key, display class key, spooler keys,
-  `GetSystemMetrics`) and does not fail collection
-
 #### Scenario: Windows host reported as Windows
 - **WHEN** `platform.system()` returns `"Windows"` rather than `"win32"`
 - **THEN** every Windows collector branch runs: OS name, CPU identity, Disks, Graphics,
   Devices, Printers, Drivers, and Firmware use their Windows probes and never invoke
   Linux commands such as `lsblk`, `lspci`, or `lsmod`
 
-#### Scenario: PowerShell executable is not on PATH
-- **WHEN** `powershell` cannot be found on PATH on Windows
-- **THEN** the collector uses the absolute `SystemRoot\System32\WindowsPowerShell\v1.0\
-  powershell.exe` path (or `pwsh` if present) before recording a collection note
+#### Scenario: Windows collection without PowerShell
+- **WHEN** PowerShell is blocked, removed, or fails to start with `0xc0000142`
+- **THEN** collection never launches `powershell.exe` and still fills CPU, Disks,
+  Graphics/Displays, Devices, Printers, Drivers, and Firmware from Windows-native
+  registry/Win32 reads, SMBIOS, `cfgmgmgr32`, `GetSystemFirmwareTable`, and
+  `driverquery`
+
+#### Scenario: Windows firmware serial from SMBIOS
+- **WHEN** the SMBIOS firmware table is readable
+- **THEN** firmware identity includes BIOS vendor/version/date, board identity, product
+  name, and system serial number, with registry values used when SMBIOS fields are
+  missing
+
+#### Scenario: Windows physical disks via DeviceIoControl
+- **WHEN** physical drives are accessible as `\\.\PhysicalDriveN`
+- **THEN** Disks lists model, serial, size, and SSD/HDD/removable kind without PowerShell
+
+#### Scenario: Windows devices via cfgmgmgr32 and Enum
+- **WHEN** present PnP devices are listed by `CM_Get_Device_ID_ListW`
+- **THEN** Devices lists bus, name, driver service, vendor/product IDs parsed from the
+  instance ID, status `OK`, and the instance ID detail
+
+#### Scenario: Windows drivers via driverquery
+- **WHEN** `driverquery /fo csv` returns rows
+- **THEN** Drivers lists each driver display name with its link date, without PowerShell
 
 #### Scenario: CPU usage on first collection
 - **WHEN** the first snapshot is collected
@@ -102,11 +104,10 @@ no print system is installed, physical disks on macOS) SHALL NOT produce error n
 - **THEN** the Firmware section shows dashes for the missing fields and collection
   succeeds
 
-#### Scenario: Windows primary and native probes both fail
-- **WHEN** PowerShell fails and the native registry fallback also finds no data for a
-  Windows section
+#### Scenario: Windows probe failure
+- **WHEN** a Windows native probe raises or `driverquery` is unavailable
 - **THEN** the section stays empty and a collection note names the section and the
-  PowerShell failure reason
+  failure reason, and other sections still collect
 
 ### Requirement: Refresh runs off the UI thread
 

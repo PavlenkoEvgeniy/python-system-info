@@ -6,10 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 from system_info.domain.models import (
+    DiskDevice,
     Display,
     Driver,
     FirmwareInfo,
     GraphicsAdapter,
+    HardwareDevice,
     HostInfo,
     Printer,
 )
@@ -94,10 +96,6 @@ def make_psutil(**overrides):
     }
     values.update(overrides)
     return SimpleNamespace(**values)
-
-
-def ps_key(script):
-    return tuple(sc.POWERSHELL_ARGS) + (script,)
 
 
 LINUX_RESPONSES = {
@@ -253,77 +251,60 @@ def test_collect_linux_happy_path(tmp_path):
     assert snapshot.firmware.serial == "SN123"
 
 
-WINDOWS_RESPONSES = {
-    ps_key(sc.WINDOWS_CPU_SCRIPT): json.dumps(
-        {"Name": "Intel(R) Core(TM) i7", "Manufacturer": "GenuineIntel"}
-    ),
-    ps_key(sc.WINDOWS_DISKS_SCRIPT): json.dumps(
-        {
-            "Number": 0,
-            "FriendlyName": "Samsung SSD",
-            "SerialNumber": "SN1",
-            "Size": 1000,
-            "MediaType": "SSD",
-        }
-    ),
-    ps_key(sc.WINDOWS_GRAPHICS_SCRIPT): json.dumps(
-        {
-            "Name": "NVIDIA GeForce",
-            "AdapterCompatibility": "NVIDIA",
-            "AdapterRAM": 4294967296,
-            "DriverVersion": "31.0.15",
-            "CurrentHorizontalResolution": 1920,
-            "CurrentVerticalResolution": 1080,
-            "CurrentRefreshRate": 60,
-        }
-    ),
-    ps_key(sc.WINDOWS_DEVICES_SCRIPT): json.dumps(
-        {
-            "FriendlyName": "USB Mouse",
-            "InstanceId": "USB\\VID_046D&PID_C52B\\1",
-            "Status": "OK",
-            "Class": "Mouse",
-        }
-    ),
-    ps_key(sc.WINDOWS_PRINTERS_SCRIPT): json.dumps(
-        {
-            "Name": "Microsoft Print to PDF",
-            "DriverName": "Microsoft Print To PDF",
-            "PortName": "PORTPROMPT:",
-            "PrinterStatus": 3,
-            "Shared": False,
-            "Default": True,
-        }
-    ),
-    ps_key(sc.WINDOWS_DRIVERS_SCRIPT): json.dumps(
-        {
-            "DeviceName": "NVIDIA GeForce",
-            "DriverVersion": "31.0.15",
-            "DriverProviderName": "NVIDIA",
-            "DriverDate": "2024-01-01T00:00:00",
-        }
-    ),
-    ps_key(sc.WINDOWS_FIRMWARE_SCRIPT): json.dumps(
-        {
-            "Bios": {
-                "Manufacturer": "Dell Inc.",
-                "SMBIOSBIOSVersion": "1.2.3",
-                "ReleaseDate": "/Date(1704067200000)/",
-                "SerialNumber": "BIOS-SN",
-            },
-            "Board": {
-                "Manufacturer": "Dell Inc.",
-                "Product": "0ABC",
-                "Version": "A00",
-            },
-            "System": {"Model": "Latitude 7400"},
-        }
-    ),
-}
+WINDOWS_DRIVER_RESPONSE = (
+    '"Module Name","Display Name","Driver Type","Link Date"\n'
+    '"nvlddmkm","NVIDIA GeForce","Kernel","01.01.2024"\n'
+)
+
+
+def make_native(**overrides):
+    values = {
+        "cpu": ("Intel(R) Core(TM) i7", "GenuineIntel"),
+        "disks": (
+            DiskDevice("Disk 0", "Samsung SSD", "SN1", 1000, "SSD"),
+        ),
+        "graphics": (
+            (GraphicsAdapter("NVIDIA GeForce", "NVIDIA", 4294967296, driver_version="31.0.15"),),
+            (Display("NVIDIA GeForce", "1920x1080", 60, True),),
+        ),
+        "devices": (
+            HardwareDevice(
+                "USB",
+                "USB Mouse",
+                "046d",
+                "c52b",
+                driver="HidUsb",
+                status="OK",
+                detail="USB\\VID_046D&PID_C52B\\1",
+            ),
+        ),
+        "printers": (
+            Printer(
+                "Microsoft Print to PDF",
+                "Microsoft Print To PDF",
+                "PORTPROMPT:",
+                is_default=True,
+            ),
+        ),
+        "firmware": FirmwareInfo(
+            bios_vendor="Dell Inc.",
+            bios_version="1.2.3",
+            bios_date="2024-01-01",
+            board_vendor="Dell Inc.",
+            board_name="0ABC",
+            board_version="A00",
+            product_name="Latitude 7400",
+            serial="BIOS-SN",
+        ),
+    }
+    values.update(overrides)
+    return FakeNative(**values)
 
 
 def test_collect_windows_happy_path(tmp_path):
-    runner = FakeRunner(WINDOWS_RESPONSES)
+    runner = FakeRunner(
+        {("driverquery", "/fo", "csv"): WINDOWS_DRIVER_RESPONSE}
+    )
     collector = SystemInfoCollector(
         runner=runner,
         platform_name="win32",
@@ -335,6 +316,7 @@ def test_collect_windows_happy_path(tmp_path):
             win32_edition=lambda: "Professional",
         ),
         host_provider=lambda: HOST,
+        native_probe=make_native(),
     )
     result = collector.collect()
     snapshot = result.snapshot
@@ -348,13 +330,14 @@ def test_collect_windows_happy_path(tmp_path):
     assert snapshot.devices[0].name == "USB Mouse"
     assert snapshot.devices[0].bus == "USB"
     assert snapshot.printers[0].name == "Microsoft Print to PDF"
-    assert snapshot.drivers[0].name == "NVIDIA GeForce"
+    assert snapshot.drivers == (Driver("NVIDIA GeForce", date="01.01.2024"),)
     assert snapshot.firmware.bios_date == "2024-01-01"
     assert snapshot.firmware.product_name == "Latitude 7400"
-    assert all(
-        timeout == sc.COMMAND_TIMEOUT_SECONDS
-        for key, timeout in runner.calls
-        if key[0] == "powershell"
+    assert runner.calls == [
+        (("driverquery", "/fo", "csv"), sc.COMMAND_TIMEOUT_SECONDS)
+    ]
+    assert not any(
+        "powershell" in key[0].lower() for key, _timeout in runner.calls
     )
 
 
@@ -502,10 +485,24 @@ def test_cpu_identity_branches(tmp_path):
     )
 
     win_platform = fake_platform(processor=lambda: "FallbackCPU")
-    win_empty = FakeRunner({ps_key(sc.WINDOWS_CPU_SCRIPT): "[]"})
-    assert sc._cpu_identity("win32", win_empty, proc, win_platform) == ("FallbackCPU", "")
-    win_error = FakeRunner({}, {ps_key(sc.WINDOWS_CPU_SCRIPT): "powershell failed"})
-    assert sc._cpu_identity("win32", win_error, proc, win_platform) == ("FallbackCPU", "")
+    assert sc._cpu_identity("win32", FakeRunner(), proc, win_platform) == (
+        "FallbackCPU",
+        "",
+    )
+    assert sc._cpu_identity(
+        "win32",
+        FakeRunner(),
+        proc,
+        win_platform,
+        native=FakeNative(cpu=("Native CPU", "Native Vendor")),
+    ) == ("Native CPU", "Native Vendor")
+    assert sc._cpu_identity(
+        "win32",
+        FakeRunner(),
+        proc,
+        win_platform,
+        native=FakeNative(),
+    ) == ("FallbackCPU", "")
 
     darwin_platform = fake_platform(processor=lambda: "FallbackCPU")
     darwin_empty = FakeRunner({("sysctl", "-n", "machdep.cpu.brand_string"): "\n"})
@@ -774,28 +771,34 @@ def test_section_failures_become_notes(tmp_path, monkeypatch):
     assert result.snapshot.firmware.bios_vendor == ""
 
 
-def test_windows_scripts_project_properties_and_have_fallbacks():
-    assert sc.COMMAND_TIMEOUT_SECONDS >= 30.0
-    assert "Encoding]::UTF8" in sc.POWERSHELL_PREAMBLE
-    assert "-Property" in sc.WINDOWS_CPU_SCRIPT
-    assert "-Property" in sc.WINDOWS_GRAPHICS_SCRIPT
-    assert "Get-PnpDevice -Class Display" in sc.WINDOWS_GRAPHICS_SCRIPT
-    assert "-Property" in sc.WINDOWS_DRIVERS_SCRIPT
-    assert "HKLM:\\HARDWARE\\DESCRIPTION\\System\\BIOS" in sc.WINDOWS_FIRMWARE_SCRIPT
-
-
 class FakeNative:
-    def __init__(self, cpu=("", ""), graphics=((), ()), printers=(), firmware=None):
+    def __init__(
+        self,
+        cpu=("", ""),
+        disks=(),
+        graphics=((), ()),
+        devices=(),
+        printers=(),
+        firmware=None,
+    ):
         self.cpu = cpu
+        self.disks = disks
         self.graphics = graphics
+        self.devices = devices
         self.printers = printers
         self.firmware = FirmwareInfo() if firmware is None else firmware
 
     def read_cpu_identity(self):
         return self.cpu
 
+    def read_disks(self):
+        return self.disks
+
     def read_graphics(self):
         return self.graphics
+
+    def read_devices(self):
+        return self.devices
 
     def read_printers(self):
         return self.printers
@@ -804,10 +807,10 @@ class FakeNative:
         return self.firmware
 
 
-def make_windows_collector(runner, native=None):
+def make_windows_collector(runner, native=None, platform_name="win32"):
     return SystemInfoCollector(
         runner=runner,
-        platform_name="win32",
+        platform_name=platform_name,
         psutil_module=make_psutil(),
         platform_module=fake_platform(),
         host_provider=lambda: HOST,
@@ -826,101 +829,60 @@ def test_windows_native_probe_is_loaded_lazily(monkeypatch):
     assert injected._windows_native() is native
 
 
-def test_cpu_identity_uses_native_fallback(tmp_path):
-    proc = tmp_path / "proc"
-    proc.mkdir()
-    win_platform = fake_platform(processor=lambda: "FallbackCPU")
-    runner_err = FakeRunner({}, {ps_key(sc.WINDOWS_CPU_SCRIPT): "blocked"})
-    assert sc._cpu_identity(
-        "win32",
-        runner_err,
-        proc,
-        win_platform,
-        native=FakeNative(cpu=("Native CPU", "Native Vendor")),
-    ) == ("Native CPU", "Native Vendor")
-    assert sc._cpu_identity(
-        "win32",
-        runner_err,
-        proc,
-        win_platform,
-        native=FakeNative(),
-    ) == ("FallbackCPU", "")
-    runner_empty = FakeRunner({ps_key(sc.WINDOWS_CPU_SCRIPT): "[]"})
-    assert sc._cpu_identity(
-        "win32",
-        runner_empty,
-        proc,
-        win_platform,
-        native=FakeNative(cpu=("Native CPU", "")),
-    ) == ("Native CPU", "")
-
-
 def test_collect_cpu_windows_uses_native_probe():
     collector = make_windows_collector(
-        FakeRunner({}, {ps_key(sc.WINDOWS_CPU_SCRIPT): "denied"}),
-        FakeNative(cpu=("Native CPU", "Vendor")),
+        FakeRunner(), FakeNative(cpu=("Native CPU", "Vendor"))
     )
     cpu = collector._collect_cpu()
     assert cpu.model == "Native CPU"
     assert cpu.vendor == "Vendor"
 
 
-def test_windows_graphics_native_fallback():
-    native_graphics = (
-        (GraphicsAdapter("Native GPU"),),
-        (Display("DISPLAY1", "1920x1080", primary=True),),
-    )
-    runner_err = FakeRunner(
-        {}, {ps_key(sc.WINDOWS_GRAPHICS_SCRIPT): "powershell blocked"}
-    )
-    collector = make_windows_collector(
-        runner_err, FakeNative(graphics=native_graphics)
-    )
-    assert collector._collect_graphics() == native_graphics
+def test_windows_sections_use_native_probe():
+    native = make_native()
+    collector = make_windows_collector(FakeRunner(), native)
+    assert collector._collect_disks() == native.disks
+    assert collector._collect_graphics() == native.graphics
+    assert collector._collect_devices() == native.devices
+    assert collector._collect_printers() == native.printers
+    assert collector._collect_firmware() == native.firmware
 
-    collector._runner = FakeRunner({ps_key(sc.WINDOWS_GRAPHICS_SCRIPT): "[]"})
-    assert collector._collect_graphics() == native_graphics
 
+def test_windows_drivers_use_driverquery_and_fail_cleanly():
+    runner = FakeRunner(
+        {("driverquery", "/fo", "csv"): WINDOWS_DRIVER_RESPONSE}
+    )
+    collector = make_windows_collector(runner, FakeNative())
+    assert collector._collect_drivers() == (
+        Driver("NVIDIA GeForce", date="01.01.2024"),
+    )
+    broken = make_windows_collector(
+        FakeRunner({}, {("driverquery", "/fo", "csv"): "blocked"}), FakeNative()
+    )
     with pytest.raises(CommandError):
-        make_windows_collector(runner_err, FakeNative())._collect_graphics()
+        broken._collect_drivers()
 
 
-def test_windows_printers_native_fallback():
-    native_printers = (Printer("Native Printer", "Driver", "PORT"),)
-    runner_err = FakeRunner(
-        {}, {ps_key(sc.WINDOWS_PRINTERS_SCRIPT): "powershell blocked"}
-    )
-    collector = make_windows_collector(
-        runner_err, FakeNative(printers=native_printers)
-    )
-    assert collector._collect_printers() == native_printers
+def test_windows_section_errors_become_notes():
+    class BrokenNative(FakeNative):
+        def read_graphics(self):
+            raise RuntimeError("device io failed")
 
-    collector._runner = FakeRunner({ps_key(sc.WINDOWS_PRINTERS_SCRIPT): "[]"})
-    assert collector._collect_printers() == native_printers
-
-    with pytest.raises(CommandError):
-        make_windows_collector(runner_err, FakeNative())._collect_printers()
-
-
-def test_windows_firmware_native_fallback():
-    native_firmware = FirmwareInfo(bios_vendor="AMI", bios_version="1.0")
-    runner_err = FakeRunner(
-        {}, {ps_key(sc.WINDOWS_FIRMWARE_SCRIPT): "powershell blocked"}
-    )
-    collector = make_windows_collector(
-        runner_err, FakeNative(firmware=native_firmware)
-    )
-    assert collector._collect_firmware() == native_firmware
-
-    collector._runner = FakeRunner({ps_key(sc.WINDOWS_FIRMWARE_SCRIPT): "{}"})
-    assert collector._collect_firmware() == native_firmware
-
-    with pytest.raises(CommandError):
-        make_windows_collector(runner_err, FakeNative())._collect_firmware()
+    runner = FakeRunner({}, {("driverquery", "/fo", "csv"): "driverquery missing"})
+    collector = make_windows_collector(runner, BrokenNative())
+    result = collector.collect()
+    notes = {note.section: note.message for note in result.notes}
+    assert notes == {
+        "Graphics": "device io failed",
+        "Drivers": "driverquery missing",
+    }
+    assert result.snapshot.graphics == ()
 
 
 def test_collect_windows_runtime_platform_name(tmp_path):
-    runner = FakeRunner(WINDOWS_RESPONSES)
+    runner = FakeRunner(
+        {("driverquery", "/fo", "csv"): WINDOWS_DRIVER_RESPONSE}
+    )
     collector = SystemInfoCollector(
         runner=runner,
         platform_name="Windows",
@@ -933,6 +895,7 @@ def test_collect_windows_runtime_platform_name(tmp_path):
             win32_edition=lambda: "Professional",
         ),
         host_provider=lambda: HOST,
+        native_probe=make_native(),
     )
     result = collector.collect()
     assert result.notes == ()
@@ -945,7 +908,8 @@ def test_collect_windows_runtime_platform_name(tmp_path):
     assert result.snapshot.drivers[0].name == "NVIDIA GeForce"
     assert result.snapshot.firmware.bios_vendor == "Dell Inc."
     assert not any(
-        key[0] in ("lsblk", "lspci", "lsmod") for key, _timeout in runner.calls
+        key[0] in ("lsblk", "lspci", "lsmod") or "powershell" in key[0].lower()
+        for key, _timeout in runner.calls
     )
 
 
@@ -954,51 +918,3 @@ def test_is_windows_accepts_platform_names():
     assert sc._is_windows("win32")
     assert not sc._is_windows("Linux")
     assert not sc._is_windows("Darwin")
-
-
-def test_resolve_powershell_prefers_path(monkeypatch):
-    monkeypatch.setattr(
-        sc.shutil,
-        "which",
-        lambda name: "found" if name == "powershell" else None,
-    )
-    assert sc._resolve_powershell() == "powershell"
-
-
-def test_resolve_powershell_uses_system_root_paths(monkeypatch, tmp_path):
-    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
-    monkeypatch.setattr(sc.os, "name", "nt")
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    system32 = (
-        tmp_path / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    )
-    system32.parent.mkdir(parents=True)
-    system32.write_text("", encoding="utf-8")
-    assert sc._resolve_powershell() == str(system32)
-
-    system32.unlink()
-    sysnative = (
-        tmp_path / "Sysnative" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    )
-    sysnative.parent.mkdir(parents=True)
-    sysnative.write_text("", encoding="utf-8")
-    assert sc._resolve_powershell() == str(sysnative)
-
-
-def test_resolve_powershell_falls_back_to_pwsh_then_default(monkeypatch, tmp_path):
-    monkeypatch.setattr(sc.os, "name", "nt")
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    monkeypatch.setattr(
-        sc.shutil,
-        "which",
-        lambda name: "/usr/bin/pwsh" if name == "pwsh" else None,
-    )
-    assert sc._resolve_powershell() == "pwsh"
-    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
-    assert sc._resolve_powershell() == "powershell"
-
-
-def test_resolve_powershell_skips_windows_paths_on_posix(monkeypatch):
-    monkeypatch.setattr(sc.os, "name", "posix")
-    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
-    assert sc._resolve_powershell() == "powershell"
