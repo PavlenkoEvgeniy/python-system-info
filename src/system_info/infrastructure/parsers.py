@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import string
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..domain.models import (
@@ -44,27 +45,6 @@ _GRAPHICS_CLASSES = (
     "3d controller",
     "display controller",
 )
-_WINDOWS_PRINTER_STATUS = {
-    1: "other",
-    2: "unknown",
-    3: "idle",
-    4: "printing",
-    5: "warming up",
-    6: "stopped",
-    7: "offline",
-}
-
-
-def _windows_printer_status(value: object) -> str:
-    if (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and value in _WINDOWS_PRINTER_STATUS
-    ):
-        return _WINDOWS_PRINTER_STATUS[value]
-    return _text(value)
-
-
 def _text(value: object) -> str:
     """Return a stripped string for string values, else an empty string."""
     return value.strip() if isinstance(value, str) else ""
@@ -84,16 +64,6 @@ def _json_payload(text: str) -> Any:
         return json.loads(text.lstrip("\ufeff"))
     except (AttributeError, TypeError, ValueError):
         return None
-
-
-def _json_items(text: str) -> List[Dict[str, Any]]:
-    """Decode JSON into a list of objects; invalid input yields an empty list."""
-    payload = _json_payload(text)
-    if isinstance(payload, dict):
-        return [payload]
-    if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, dict)]
-    return []
 
 
 def _json_list(text: str, key: str) -> List[Any]:
@@ -171,15 +141,6 @@ def parse_proc_cpuinfo(text: str) -> Tuple[str, str]:
     return model, vendor
 
 
-def parse_windows_cpu(text: str) -> Tuple[str, str]:
-    """Return (model, vendor) from PowerShell ``Win32_Processor`` JSON."""
-    items = _json_items(text)
-    if not items:
-        return "", ""
-    item = items[0]
-    return _text(item.get("Name")), _text(item.get("Manufacturer"))
-
-
 def parse_lsblk_disks(text: str) -> Tuple[DiskDevice, ...]:
     """Parse ``lsblk -J -b -d`` JSON output into physical disks."""
     devices: List[DiskDevice] = []
@@ -196,27 +157,6 @@ def parse_lsblk_disks(text: str) -> Tuple[DiskDevice, ...]:
                 serial=_text(item.get("serial")),
                 size_bytes=_int(item.get("size")),
                 kind=_text(item.get("type")),
-            )
-        )
-    return tuple(devices)
-
-
-def parse_windows_disks(text: str) -> Tuple[DiskDevice, ...]:
-    """Parse PowerShell ``Get-Disk`` JSON output."""
-    devices: List[DiskDevice] = []
-    for item in _json_items(text):
-        friendly = _text(item.get("FriendlyName"))
-        number = item.get("Number")
-        name = f"Disk {number}" if isinstance(number, int) else friendly
-        if not name:
-            continue
-        devices.append(
-            DiskDevice(
-                name=name,
-                model=friendly,
-                serial=_text(item.get("SerialNumber")),
-                size_bytes=_int(item.get("Size")),
-                kind=_text(item.get("MediaType")),
             )
         )
     return tuple(devices)
@@ -379,59 +319,6 @@ def parse_lpstat(
     return tuple(printers)
 
 
-def parse_windows_printers(text: str) -> Tuple[Printer, ...]:
-    """Parse PowerShell ``Win32_Printer`` JSON output."""
-    printers: List[Printer] = []
-    for item in _json_items(text):
-        name = _text(item.get("Name"))
-        if not name:
-            continue
-        printers.append(
-            Printer(
-                name=name,
-                driver=_text(item.get("DriverName")),
-                port=_text(item.get("PortName")),
-                status=_windows_printer_status(item.get("PrinterStatus")),
-                is_default=item.get("Default") is True,
-                is_shared=item.get("Shared") is True,
-            )
-        )
-    return tuple(printers)
-
-
-def parse_windows_graphics(
-    text: str,
-) -> Tuple[Tuple[GraphicsAdapter, ...], Tuple[Display, ...]]:
-    """Parse PowerShell ``Win32_VideoController`` JSON into GPUs and displays."""
-    adapters: List[GraphicsAdapter] = []
-    displays: List[Display] = []
-    for item in _json_items(text):
-        name = _text(item.get("Name"))
-        if not name:
-            continue
-        adapters.append(
-            GraphicsAdapter(
-                name=name,
-                vendor=_text(item.get("AdapterCompatibility")),
-                memory_bytes=_int(item.get("AdapterRAM")),
-                driver_version=_text(item.get("DriverVersion")),
-            )
-        )
-        width = _int(item.get("CurrentHorizontalResolution"))
-        height = _int(item.get("CurrentVerticalResolution"))
-        if width and height:
-            refresh = _int(item.get("CurrentRefreshRate"))
-            displays.append(
-                Display(
-                    name=name,
-                    resolution=f"{width}x{height}",
-                    refresh_hz=refresh if refresh else None,
-                    primary=len(displays) == 0,
-                )
-            )
-    return tuple(adapters), tuple(displays)
-
-
 def parse_xrandr_monitors(text: str) -> Tuple[Display, ...]:
     """Parse ``xrandr --listmonitors`` output."""
     displays: List[Display] = []
@@ -584,45 +471,6 @@ def parse_macos_hardware(text: str) -> FirmwareInfo:
     )
 
 
-def parse_windows_devices(text: str) -> Tuple[HardwareDevice, ...]:
-    """Parse PowerShell ``Get-PnpDevice`` JSON output."""
-    devices: List[HardwareDevice] = []
-    for item in _json_items(text):
-        name = _text(item.get("FriendlyName"))
-        if not name:
-            continue
-        instance = _text(item.get("InstanceId"))
-        device_class = _text(item.get("Class"))
-        bus = instance.split("\\", 1)[0] if "\\" in instance else device_class
-        devices.append(
-            HardwareDevice(
-                bus=bus or "PnP",
-                name=name,
-                status=_text(item.get("Status")),
-                detail=instance,
-            )
-        )
-    return tuple(devices)
-
-
-def parse_windows_drivers(text: str) -> Tuple[Driver, ...]:
-    """Parse PowerShell ``Win32_PnPSignedDriver`` JSON output."""
-    drivers: List[Driver] = []
-    for item in _json_items(text):
-        name = _text(item.get("DeviceName"))
-        if not name:
-            continue
-        drivers.append(
-            Driver(
-                name=name,
-                version=_text(item.get("DriverVersion")),
-                provider=_text(item.get("DriverProviderName")),
-                date=_text(item.get("DriverDate")),
-            )
-        )
-    return tuple(drivers)
-
-
 def parse_macos_drivers(text: str) -> Tuple[Driver, ...]:
     """Parse ``kmutil showloaded --list-only`` output."""
     drivers: List[Driver] = []
@@ -634,25 +482,6 @@ def parse_macos_drivers(text: str) -> Tuple[Driver, ...]:
             Driver(name=match.group(1), version=match.group(2).strip())
         )
     return tuple(drivers)
-
-
-def _clean_wmi_date(value: object) -> str:
-    text = _text(value)
-    match = re.search(r"/Date\((\d+)\)/", text)
-    if match is None:
-        return text
-    try:
-        moment = datetime.fromtimestamp(
-            int(match.group(1)) / 1000.0, tz=timezone.utc
-        )
-    except (OverflowError, OSError, ValueError):
-        return text
-    return moment.strftime("%Y-%m-%d")
-
-
-def _object_field(payload: Dict[str, Any], key: str) -> Dict[str, Any]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}
 
 
 _REGISTRY_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
@@ -668,29 +497,19 @@ def normalize_registry_date(value: object) -> str:
     return f"{year}-{int(month):02d}-{int(day):02d}"
 
 
-def parse_windows_firmware(text: str) -> FirmwareInfo:
-    """Parse the combined BIOS/BaseBoard/ComputerSystem PowerShell JSON."""
-    payload = _json_payload(text)
-    if not isinstance(payload, dict):
-        return FirmwareInfo()
-    bios = _object_field(payload, "Bios")
-    board = _object_field(payload, "Board")
-    system = _object_field(payload, "System")
-    registry = _object_field(payload, "Registry")
-    return FirmwareInfo(
-        bios_vendor=_text(bios.get("Manufacturer"))
-        or _text(registry.get("BIOSVendor")),
-        bios_version=_text(bios.get("SMBIOSBIOSVersion"))
-        or _text(registry.get("BIOSVersion")),
-        bios_date=_clean_wmi_date(bios.get("ReleaseDate"))
-        or normalize_registry_date(registry.get("BIOSReleaseDate")),
-        board_vendor=_text(board.get("Manufacturer"))
-        or _text(registry.get("BaseBoardManufacturer")),
-        board_name=_text(board.get("Product"))
-        or _text(registry.get("BaseBoardProduct")),
-        board_version=_text(board.get("Version"))
-        or _text(registry.get("BaseBoardVersion")),
-        product_name=_text(system.get("Model"))
-        or _text(registry.get("SystemProductName")),
-        serial=_text(bios.get("SerialNumber")),
-    )
+def parse_driverquery_csv(text: str) -> Tuple[Driver, ...]:
+    """Parse ``driverquery /fo csv`` output into drivers."""
+    drivers: List[Driver] = []
+    rows = csv.reader(io.StringIO(text))
+    next(rows, None)
+    for row in rows:
+        if len(row) < 4:
+            continue
+        module = row[0].strip()
+        display = row[1].strip()
+        link_date = row[3].strip()
+        name = display or module
+        if not name:
+            continue
+        drivers.append(Driver(name=name, date=link_date))
+    return tuple(drivers)

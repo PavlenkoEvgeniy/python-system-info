@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import getpass
 import locale
-import os
 import platform
-import shutil
 import socket
 import time
 from datetime import datetime
@@ -50,100 +48,18 @@ from .parsers import (
     parse_pci_devices,
     parse_pci_graphics,
     parse_proc_cpuinfo,
+    parse_driverquery_csv,
     parse_sw_vers,
-    parse_windows_cpu,
-    parse_windows_devices,
-    parse_windows_disks,
-    parse_windows_drivers,
-    parse_windows_firmware,
-    parse_windows_graphics,
-    parse_windows_printers,
     parse_xrandr_monitors,
 )
+
 
 def _is_windows(platform_name: str) -> bool:
     """Return True for both ``platform.system()`` and ``sys.platform`` values."""
     return platform_name.lower().startswith("win")
 
 
-def _resolve_powershell() -> str:
-    """Find a PowerShell executable, preferring PATH and known Windows paths."""
-    if shutil.which("powershell"):
-        return "powershell"
-    if os.name == "nt":
-        windows_root = os.environ.get("SystemRoot") or r"C:\Windows"
-        for relative in (
-            os.path.join("System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-            os.path.join("Sysnative", "WindowsPowerShell", "v1.0", "powershell.exe"),
-        ):
-            candidate = os.path.join(windows_root, relative)
-            if os.path.exists(candidate):
-                return candidate
-    if shutil.which("pwsh"):
-        return "pwsh"
-    return "powershell"
-
-
-POWERSHELL_ARGS = (
-    _resolve_powershell(),
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-)
-POWERSHELL_PREAMBLE = (
-    "$ProgressPreference='SilentlyContinue'; "
-    "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-    "$OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}; "
-)
 COMMAND_TIMEOUT_SECONDS = 30.0
-
-WINDOWS_CPU_SCRIPT = POWERSHELL_PREAMBLE + (
-    "Get-CimInstance -ClassName Win32_Processor -Property Name,Manufacturer "
-    "| Select-Object Name,Manufacturer | ConvertTo-Json -Depth 3 -Compress"
-)
-WINDOWS_DISKS_SCRIPT = POWERSHELL_PREAMBLE + (
-    "Get-Disk | Select-Object Number,FriendlyName,SerialNumber,Size,MediaType "
-    "| ConvertTo-Json -Depth 3 -Compress"
-)
-WINDOWS_GRAPHICS_SCRIPT = POWERSHELL_PREAMBLE + (
-    "$gpus = @(Get-CimInstance -ClassName Win32_VideoController -Property "
-    "Name,AdapterCompatibility,AdapterRAM,DriverVersion,"
-    "CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate); "
-    "if (-not $gpus) { $gpus = @(Get-PnpDevice -Class Display -PresentOnly "
-    "| ForEach-Object { [pscustomobject]@{ Name = $_.FriendlyName } }); }; "
-    "$gpus | ConvertTo-Json -Depth 3 -Compress"
-)
-WINDOWS_DEVICES_SCRIPT = POWERSHELL_PREAMBLE + (
-    "Get-PnpDevice -PresentOnly | Select-Object Class,FriendlyName,InstanceId,Status "
-    "| ConvertTo-Json -Depth 3 -Compress"
-)
-WINDOWS_PRINTERS_SCRIPT = POWERSHELL_PREAMBLE + (
-    "Get-CimInstance -ClassName Win32_Printer -Property Name,DriverName,PortName,"
-    "PrinterStatus,Shared,Default | Select-Object Name,DriverName,PortName,"
-    "PrinterStatus,Shared,Default | ConvertTo-Json -Depth 3 -Compress"
-)
-WINDOWS_DRIVERS_SCRIPT = POWERSHELL_PREAMBLE + (
-    "@(Get-CimInstance -ClassName Win32_PnPSignedDriver -Property DeviceName,"
-    "DriverVersion,DriverProviderName,DriverDate "
-    "| Where-Object { $_.DeviceName }) | ConvertTo-Json -Depth 3 -Compress"
-)
-WINDOWS_FIRMWARE_SCRIPT = POWERSHELL_PREAMBLE + (
-    "$b = Get-CimInstance -ClassName Win32_BIOS -Property Manufacturer,"
-    "SMBIOSBIOSVersion,ReleaseDate,SerialNumber | Select-Object -First 1; "
-    "$m = Get-CimInstance -ClassName Win32_BaseBoard -Property Manufacturer,Product,"
-    "Version,SerialNumber | Select-Object -First 1; "
-    "$s = Get-CimInstance -ClassName Win32_ComputerSystem -Property Model "
-    "| Select-Object -First 1; "
-    "$r = Get-ItemProperty -Path 'HKLM:\\HARDWARE\\DESCRIPTION\\System\\BIOS' "
-    "-ErrorAction SilentlyContinue; "
-    "[pscustomobject]@{ Bios = $b; Board = $m; System = $s; "
-    "Registry = [pscustomobject]@{ BIOSVendor = $r.BIOSVendor; "
-    "BIOSVersion = $r.BIOSVersion; BIOSReleaseDate = $r.BIOSReleaseDate; "
-    "BaseBoardManufacturer = $r.BaseBoardManufacturer; "
-    "BaseBoardProduct = $r.BaseBoardProduct; BaseBoardVersion = $r.BaseBoardVersion; "
-    "SystemProductName = $r.SystemProductName } } "
-    "| ConvertTo-Json -Depth 5 -Compress"
-)
 
 
 def _host_info() -> HostInfo:
@@ -226,18 +142,10 @@ def _cpu_identity(
     native: Optional[WindowsNativeProbe] = None,
 ) -> Tuple[str, str]:
     if _is_windows(platform_name):
-        try:
-            output = runner.run(
-                [*POWERSHELL_ARGS, WINDOWS_CPU_SCRIPT],
-                timeout=COMMAND_TIMEOUT_SECONDS,
-            )
-            model, vendor = parse_windows_cpu(output)
-        except CommandError:
-            model, vendor = "", ""
-        if not model and native is not None:
+        if native is not None:
             model, vendor = native.read_cpu_identity()
-        if model:
-            return model, vendor
+            if model:
+                return model, vendor
         return platform_module.processor(), ""
     if platform_name == "darwin":
         try:
@@ -404,11 +312,7 @@ class SystemInfoCollector:
 
     def _collect_disks(self) -> Tuple[DiskDevice, ...]:
         if _is_windows(self._platform):
-            output = self._runner.run(
-                [*POWERSHELL_ARGS, WINDOWS_DISKS_SCRIPT],
-                timeout=COMMAND_TIMEOUT_SECONDS,
-            )
-            return parse_windows_disks(output)
+            return self._windows_native().read_disks()
         if self._platform == "darwin":
             return ()
         output = self._runner.run(
@@ -420,20 +324,7 @@ class SystemInfoCollector:
         self,
     ) -> Tuple[Tuple[GraphicsAdapter, ...], Tuple[Display, ...]]:
         if _is_windows(self._platform):
-            try:
-                output = self._runner.run(
-                    [*POWERSHELL_ARGS, WINDOWS_GRAPHICS_SCRIPT],
-                    timeout=COMMAND_TIMEOUT_SECONDS,
-                )
-                adapters, displays = parse_windows_graphics(output)
-            except CommandError:
-                adapters, displays = self._windows_native().read_graphics()
-                if not adapters and not displays:
-                    raise
-                return adapters, displays
-            if not adapters:
-                return self._windows_native().read_graphics()
-            return adapters, displays
+            return self._windows_native().read_graphics()
         if self._platform == "darwin":
             output = self._runner.run(
                 ["system_profiler", "SPDisplaysDataType", "-json"]
@@ -491,11 +382,7 @@ class SystemInfoCollector:
 
     def _collect_devices(self) -> Tuple[HardwareDevice, ...]:
         if _is_windows(self._platform):
-            output = self._runner.run(
-                [*POWERSHELL_ARGS, WINDOWS_DEVICES_SCRIPT],
-                timeout=COMMAND_TIMEOUT_SECONDS,
-            )
-            return parse_windows_devices(output)
+            return self._windows_native().read_devices()
         if self._platform == "darwin":
             usb = parse_macos_usb(
                 self._runner.run(["system_profiler", "SPUSBDataType", "-json"])
@@ -514,20 +401,7 @@ class SystemInfoCollector:
 
     def _collect_printers(self) -> Tuple[Printer, ...]:
         if _is_windows(self._platform):
-            try:
-                output = self._runner.run(
-                    [*POWERSHELL_ARGS, WINDOWS_PRINTERS_SCRIPT],
-                    timeout=COMMAND_TIMEOUT_SECONDS,
-                )
-                printers = parse_windows_printers(output)
-            except CommandError:
-                printers = self._windows_native().read_printers()
-                if not printers:
-                    raise
-                return printers
-            if not printers:
-                return self._windows_native().read_printers()
-            return printers
+            return self._windows_native().read_printers()
         try:
             printers_text = self._runner.run(["lpstat", "-lp"])
         except CommandError:
@@ -543,10 +417,10 @@ class SystemInfoCollector:
     def _collect_drivers(self) -> Tuple[Driver, ...]:
         if _is_windows(self._platform):
             output = self._runner.run(
-                [*POWERSHELL_ARGS, WINDOWS_DRIVERS_SCRIPT],
+                ["driverquery", "/fo", "csv"],
                 timeout=COMMAND_TIMEOUT_SECONDS,
             )
-            return parse_windows_drivers(output)
+            return parse_driverquery_csv(output)
         if self._platform == "darwin":
             output = self._runner.run(["kmutil", "showloaded", "--list-only"])
             return parse_macos_drivers(output)
@@ -560,20 +434,7 @@ class SystemInfoCollector:
 
     def _collect_firmware(self) -> FirmwareInfo:
         if _is_windows(self._platform):
-            try:
-                output = self._runner.run(
-                    [*POWERSHELL_ARGS, WINDOWS_FIRMWARE_SCRIPT],
-                    timeout=COMMAND_TIMEOUT_SECONDS,
-                )
-                firmware = parse_windows_firmware(output)
-            except CommandError:
-                firmware = self._windows_native().read_firmware()
-                if firmware == FirmwareInfo():
-                    raise
-                return firmware
-            if firmware == FirmwareInfo():
-                return self._windows_native().read_firmware()
-            return firmware
+            return self._windows_native().read_firmware()
         if self._platform == "darwin":
             output = self._runner.run(
                 ["system_profiler", "SPHardwareDataType", "-json"]
